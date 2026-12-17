@@ -1,5 +1,0 @@
-[Suite3A_ZeroShot_50x50_K5] n=20, seeds=2 | Friedman chi2=133.27, p=5.94e-25
-[Suite3B_ZeroShot_100x100_K8] n=10, seeds=1 | Friedman chi2=74.72, p=5.61e-13
-[Suite3C_OOD_TightBudget_Q1] n=30, seeds=2 | Friedman chi2=191.00, p=5.01e-37
-[Suite3D_OOD_ExtremeDrift_F4] n=30, seeds=2 | Friedman chi2=192.05, p=3.01e-37
-[Worker 3] Saved runs/final_journal/worker_3.json

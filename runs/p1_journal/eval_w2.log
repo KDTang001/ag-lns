@@ -1,4 +1,0 @@
-[P1_UnseenA_Archipelago_36x36_K4] n=15, seeds=2, wall=None | Friedman chi2=135.19, p=4.07e-24
-[P1_UnseenB_AlpineDEM_40x40_K4] n=15, seeds=2, wall=None | Friedman chi2=125.99, p=3.06e-22
-[P1_UnseenC_ZeroShot_72x72_K6] n=10, seeds=1, wall=None | Friedman chi2=83.40, p=1.08e-13
-[P1 Worker 2] Saved runs/p1_journal/p1_worker_2.json

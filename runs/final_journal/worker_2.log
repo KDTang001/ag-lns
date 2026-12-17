@@ -1,3 +1,0 @@
-[Suite4_DEM25D_Occlusion_25x25_K3] n=30, seeds=3 | Friedman chi2=191.42, p=4.09e-37
-[Suite4_DEM25D Ablation] n=30, seeds=3 | Friedman chi2=159.86, p=3.44e-31
-[Worker 2] Saved runs/final_journal/worker_2.json

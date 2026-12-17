@@ -1,3 +1,0 @@
-[P1_WallClock_Vortex25_2s] n=20, wall=2.0 | Friedman chi2=169.95, p=2.83e-31
-[P1_WallClock_DEM25_2s] n=20, wall=2.0 | Friedman chi2=169.69, p=3.21e-31
-[P1_WallClock_Smooth64_5s] n=12, wall=5.0 | Friedman chi2=104.97, p=5.50e-18

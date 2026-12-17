@@ -25,3 +25,11 @@ Thumbs.db
 # Ad-hoc scratch or temporary logs
 *.tmp
 *.bak
+
+# Regenerable outputs. Keep best checkpoints, PPO metrics and paper figures.
+/runs/final_journal/visuals_smooth/*.gif
+/runs/final_journal/dyna_final.pt
+/runs/final_journal/worker_*.log
+/runs/p1_journal/seeds/seed_*/dyna_final.pt
+/runs/p1_journal/eval_w*.log
+/runs/p1_journal/train_seed_*.log

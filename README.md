@@ -33,16 +33,14 @@ dyna_search/
 │   └── render_trajectory_gifs.py# Smooth Catmull-Rom 64x64 / 100x100 3-way GIF/PNG renderer
 ├── tests/                       # 38 unit tests (adjoint theorems, MILP, Numba DP/FBA parity, PPO, ablations, feasibility, strict wall-clock cutoff)
 └── runs/
-    ├── final_journal/           # Refreshed 4-GPU outputs synced with remote server
+    ├── final_journal/           # Main experiments and ablations
     │   ├── dyna_best.pt         # Seed-0 best DP-warmstarted GNN checkpoint
-    │   ├── dyna_final.pt        # Final Seed-0 GNN checkpoint
     │   ├── ngasp.pt             # Recalibrated StaticNGASPNet baseline
     │   ├── ppo_logs.json        # Stabilized PPO trajectory log
     │   ├── worker_{0..3}.json   # Raw 4-GPU per-worker suite metrics
-    │   ├── worker_{0..3}.log    # Worker stdout logs
     │   ├── journal_summary.json # Merged raw per-instance scores, gaps & statistics
     │   ├── journal_tables.md    # Final Friedman + Holm-Wilcoxon markdown tables
-    │   └── visuals_smooth/      # 64x64 & 100x100 smooth-kinematic 3-way GIFs & PNGs
+    │   └── visuals_smooth/      # Final-frame PNGs for illustration
     └── p1_journal/              # Complete P1 multi-seed, equal wall-clock, FAB & OOD results
         ├── seeds/seed_{0..3}/   # 4 independent PPO + NGASP checkpoints & logs (seeds 101, 202, 303, 404)
         ├── p1_worker_{0..3}.json# Raw P1 per-worker metrics, strict anytime logs & per-instance records
@@ -51,23 +49,44 @@ dyna_search/
         └── p1_tables.md         # Complete P1 markdown comparison tables & anytime curves
 ```
 
-## Quickstart & Reproduction
+## Reproduce the paper tables
+
+Run from the repository root. The two aggregation commands rebuild the [main tables](runs/final_journal/journal_tables.md), [P1 tables](runs/p1_journal/p1_tables.md), both summary JSON files and the [timing CSV](runs/p1_journal/wallclock_per_instance.csv) from eight worker JSON files and five PPO logs. They require no training or GPU evaluation.
 
 ```bash
-# 1. Run full verification suite (38 tests)
-pytest -v
-
-# 2. P1 Multi-seed training (run --seed-idx 0..3 across GPUs)
-python -u scripts/run_p1_experiments.py --stage train-seed --seed-idx 0 --gpu 0 --episodes 192 --ngasp-episodes 280 --out-dir runs/p1_journal
-
-# 3. P1 4-GPU evaluation (equal wall-clock, Classical FAB, Random-Perturb, OOD & multi-seed) + aggregate
-python -u scripts/run_p1_experiments.py --stage eval-worker --worker-id 0 --gpu 0 --out-dir runs/p1_journal
-python -u scripts/run_p1_experiments.py --stage aggregate --out-dir runs/p1_journal
-
-# 4. Canonical journal suites (MILP, Suite 1-5B, 8-variant ablations) + aggregate
-python -u scripts/run_v4_journal.py --stage eval-worker --worker-id 0 --gpu 0 --out-dir runs/final_journal
-python -u scripts/run_v4_journal.py --stage aggregate --out-dir runs/final_journal
-
-# 5. Render smooth large-scale trajectory GIFs & final-frame PNGs
-python -u scripts/render_trajectory_gifs.py
+python -m pytest -q
+python -m scripts.run_v4_journal --stage aggregate --out-dir runs/final_journal
+python -m scripts.run_p1_experiments --stage aggregate --out-dir runs/p1_journal
 ```
+
+## Rerun experiments
+
+Both evaluation scripts load `dyna_best.pt` and `ngasp.pt`. Keep the main checkpoints and all four P1 seed directories in their original locations. The main evaluation uses the seed 0 checkpoints. Each worker writes a different subset of suites, so run workers 0 through 3 before aggregating a fresh evaluation. The example below uses a separate output directory and one visible GPU.
+
+```bash
+set -e
+export CUDA_VISIBLE_DEVICES=0
+out=$(mktemp -d)
+echo "Evaluation directory: $out"
+mkdir "$out/main" "$out/p1"
+cp runs/final_journal/{dyna_best.pt,ngasp.pt,ppo_logs.json} "$out/main/"
+cp -R runs/p1_journal/seeds "$out/p1/"
+for worker in 0 1 2 3; do
+    python -u -m scripts.run_v4_journal --stage eval-worker --worker-id "$worker" --gpu 0 --out-dir "$out/main"
+    python -u -m scripts.run_p1_experiments --stage eval-worker --worker-id "$worker" --gpu 0 --out-dir "$out/p1"
+done
+python -m scripts.run_v4_journal --stage aggregate --out-dir "$out/main"
+python -m scripts.run_p1_experiments --stage aggregate --out-dir "$out/p1"
+```
+
+To train a fresh set of P1 models, run the following in a separate directory. The seed indices correspond to training seeds 101, 202, 303 and 404.
+
+```bash
+training=$(mktemp -d)
+echo "Training directory: $training"
+for seed in 0 1 2 3; do
+    CUDA_VISIBLE_DEVICES=0 python -u -m scripts.run_p1_experiments --stage train-seed --seed-idx "$seed" --gpu 0 --episodes 192 --ngasp-episodes 280 --out-dir "$training"
+done
+```
+
+The tracked snapshot omits stdout logs, last-epoch `dyna_final.pt` files and presentation GIFs. Earlier copies remain available at commit `afe5d2e`. To regenerate the animations, run `python -m scripts.render_trajectory_gifs`. This also rewrites the three PNGs. The 100×100 animation illustrates six agents, while Suite 3B evaluates eight.
