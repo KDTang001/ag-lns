@@ -1,0 +1,24 @@
+[Table1A_MILP_5x5_K1_T5_Q2] n=15, seeds=3 | Friedman chi2=86.83, p=7.01e-15
+[Table1B_MILP_5x5_K2_T4_Q1] n=15, seeds=3 | Friedman chi2=89.05, p=2.53e-15
+[Suite1_OSPV-VI_18x18_K1] n=30, seeds=3 | Friedman chi2=172.84, p=3.27e-33
+[Suite5A_SmoothVortex_64x64_K4] n=15, seeds=1 | Friedman chi2=92.50, p=1.44e-16
+  [Feas Suite5A_SmoothVortex_64x64_K4] PDG               : Feas=15/15 (100.0%) | MaxTurn=45.00 deg | TurnViol=0 | Stalls=0
+  [Feas Suite5A_SmoothVortex_64x64_K4] CMV (ESWA'26)     : Feas=15/15 (100.0%) | MaxTurn=45.00 deg | TurnViol=0 | Stalls=0
+  [Feas Suite5A_SmoothVortex_64x64_K4] Greedy-Vis        : Feas=15/15 (100.0%) | MaxTurn=45.00 deg | TurnViol=0 | Stalls=0
+  [Feas Suite5A_SmoothVortex_64x64_K4] ACS               : Feas=15/15 (100.0%) | MaxTurn=45.00 deg | TurnViol=0 | Stalls=0
+  [Feas Suite5A_SmoothVortex_64x64_K4] DACS              : Feas=15/15 (100.0%) | MaxTurn=45.00 deg | TurnViol=0 | Stalls=0
+  [Feas Suite5A_SmoothVortex_64x64_K4] NGASP (TEVC'26)   : Feas=15/15 (100.0%) | MaxTurn=45.00 deg | TurnViol=0 | Stalls=0
+  [Feas Suite5A_SmoothVortex_64x64_K4] Unguided A-BSRR   : Feas=15/15 (100.0%) | MaxTurn=45.00 deg | TurnViol=0 | Stalls=0
+  [Feas Suite5A_SmoothVortex_64x64_K4] Static-Prior DyNA : Feas=15/15 (100.0%) | MaxTurn=45.00 deg | TurnViol=0 | Stalls=0
+  [Feas Suite5A_SmoothVortex_64x64_K4] DyNA-Search (Ours): Feas=15/15 (100.0%) | MaxTurn=45.00 deg | TurnViol=0 | Stalls=0
+[Suite5B_SmoothDEM25D_64x64_K4] n=15, seeds=1 | Friedman chi2=96.92, p=1.81e-17
+  [Feas Suite5B_SmoothDEM25D_64x64_K4] PDG               : Feas=15/15 (100.0%) | MaxTurn=45.00 deg | TurnViol=0 | Stalls=0
+  [Feas Suite5B_SmoothDEM25D_64x64_K4] CMV (ESWA'26)     : Feas=15/15 (100.0%) | MaxTurn=45.00 deg | TurnViol=0 | Stalls=0
+  [Feas Suite5B_SmoothDEM25D_64x64_K4] Greedy-Vis        : Feas=15/15 (100.0%) | MaxTurn=45.00 deg | TurnViol=0 | Stalls=0
+  [Feas Suite5B_SmoothDEM25D_64x64_K4] ACS               : Feas=15/15 (100.0%) | MaxTurn=45.00 deg | TurnViol=0 | Stalls=0
+  [Feas Suite5B_SmoothDEM25D_64x64_K4] DACS              : Feas=15/15 (100.0%) | MaxTurn=45.00 deg | TurnViol=0 | Stalls=0
+  [Feas Suite5B_SmoothDEM25D_64x64_K4] NGASP (TEVC'26)   : Feas=15/15 (100.0%) | MaxTurn=45.00 deg | TurnViol=0 | Stalls=0
+  [Feas Suite5B_SmoothDEM25D_64x64_K4] Unguided A-BSRR   : Feas=15/15 (100.0%) | MaxTurn=45.00 deg | TurnViol=0 | Stalls=0
+  [Feas Suite5B_SmoothDEM25D_64x64_K4] Static-Prior DyNA : Feas=15/15 (100.0%) | MaxTurn=45.00 deg | TurnViol=0 | Stalls=0
+  [Feas Suite5B_SmoothDEM25D_64x64_K4] DyNA-Search (Ours): Feas=15/15 (100.0%) | MaxTurn=45.00 deg | TurnViol=0 | Stalls=0
+[Worker 0] Saved runs/final_journal/worker_0.json

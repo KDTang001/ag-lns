@@ -1,0 +1,12 @@
+[Seed 1 (seed=202)] Val Unguided baseline: COS=0.59873, AUC=0.59562
+[DyNA-PPO ep=  0/192] val_COS=0.59870 val_AUC=0.59561 (init)
+[DyNA-PPO ep= 24/192] lr=5.79e-04 loss=-0.0414 kl=0.0009 ent=1.218 val_COS=0.59930 val_AUC=0.59606 best=0.59930 (239.0s)
+[DyNA-PPO ep= 48/192] lr=5.21e-04 loss=-0.0232 kl=0.0010 ent=0.687 val_COS=0.59954 val_AUC=0.59628 best=0.59954 (516.8s)
+[DyNA-PPO ep= 72/192] lr=4.33e-04 loss=-0.0575 kl=0.0003 ent=0.643 val_COS=0.59861 val_AUC=0.59614 best=0.59954 (836.5s)
+[DyNA-PPO ep= 96/192] lr=3.30e-04 loss=-0.0422 kl=0.0002 ent=0.616 val_COS=0.59807 val_AUC=0.59604 best=0.59954 (1094.6s)
+[DyNA-PPO ep=120/192] lr=2.27e-04 loss=-0.0330 kl=0.0001 ent=0.607 val_COS=0.59751 val_AUC=0.59558 best=0.59954 (1408.5s)
+[DyNA-PPO ep=144/192] lr=1.39e-04 loss=-0.0590 kl=0.0003 ent=0.612 val_COS=0.59826 val_AUC=0.59607 best=0.59954 (1751.0s)
+[DyNA-PPO ep=168/192] lr=8.06e-05 loss=-0.0556 kl=0.0000 ent=0.333 val_COS=0.59733 val_AUC=0.59552 best=0.59954 (2079.1s)
+[DyNA-PPO ep=192/192] lr=6.00e-05 loss=-0.0267 kl=0.0000 ent=0.313 val_COS=0.59796 val_AUC=0.59588 best=0.59954 (2359.1s)
+[Seed 1] Training StaticNGASPNet for 280 episodes...
+[Seed 1] Done -> runs/p1_journal/seeds/seed_1

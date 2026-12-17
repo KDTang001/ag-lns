@@ -1,0 +1,13 @@
+  [MultiSeed MultiSeed_Suite2_Vortex25 seed_idx=0] DyNA=0.62927 Static=0.62859 Unguided=0.62828 FAB-DP=0.61912 NGASP=0.52136
+  [MultiSeed MultiSeed_Suite2_Vortex25 seed_idx=1] DyNA=0.62970 Static=0.62971 Unguided=0.62828 FAB-DP=0.61912 NGASP=0.51691
+  [MultiSeed MultiSeed_Suite2_Vortex25 seed_idx=2] DyNA=0.62834 Static=0.62969 Unguided=0.62828 FAB-DP=0.61912 NGASP=0.51453
+  [MultiSeed MultiSeed_Suite2_Vortex25 seed_idx=3] DyNA=0.63037 Static=0.62950 Unguided=0.62828 FAB-DP=0.61912 NGASP=0.52184
+  [MultiSeed MultiSeed_Suite4_DEM25 seed_idx=0] DyNA=0.66498 Static=0.66483 Unguided=0.66270 FAB-DP=0.66066 NGASP=0.51281
+  [MultiSeed MultiSeed_Suite4_DEM25 seed_idx=1] DyNA=0.66359 Static=0.66399 Unguided=0.66270 FAB-DP=0.66066 NGASP=0.51135
+  [MultiSeed MultiSeed_Suite4_DEM25 seed_idx=2] DyNA=0.66355 Static=0.66414 Unguided=0.66270 FAB-DP=0.66066 NGASP=0.51933
+  [MultiSeed MultiSeed_Suite4_DEM25 seed_idx=3] DyNA=0.66372 Static=0.66365 Unguided=0.66270 FAB-DP=0.66066 NGASP=0.52659
+  [MultiSeed MultiSeed_UnseenA_36x36_Smooth seed_idx=0] DyNA=0.76571 Static=0.76469 Unguided=0.76494 FAB-DP=0.76218 NGASP=0.70354
+  [MultiSeed MultiSeed_UnseenA_36x36_Smooth seed_idx=1] DyNA=0.76511 Static=0.76752 Unguided=0.76494 FAB-DP=0.76218 NGASP=0.70000
+  [MultiSeed MultiSeed_UnseenA_36x36_Smooth seed_idx=2] DyNA=0.76480 Static=0.76601 Unguided=0.76494 FAB-DP=0.76218 NGASP=0.70218
+  [MultiSeed MultiSeed_UnseenA_36x36_Smooth seed_idx=3] DyNA=0.76479 Static=0.76625 Unguided=0.76494 FAB-DP=0.76218 NGASP=0.71140
+[P1 Worker 3] Saved runs/p1_journal/p1_worker_3.json

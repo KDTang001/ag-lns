@@ -1,0 +1,27 @@
+# Python / Numba / Pytest caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.nbc
+*.nbi
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Packaging / environments
+build/
+dist/
+*.egg-info/
+/.venv/
+/venv/
+/env/
+
+# IDE / OS artifacts
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Ad-hoc scratch or temporary logs
+*.tmp
+*.bak

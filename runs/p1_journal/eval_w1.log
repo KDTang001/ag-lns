@@ -1,0 +1,3 @@
+[P1_FAB_Ladder_Suite2_Vortex] n=25, seeds=2, wall=None | Friedman chi2=184.95, p=4.68e-35
+[P1_FAB_Ladder_Suite4_DEM25D] n=25, seeds=2, wall=None | Friedman chi2=198.84, p=5.79e-38
+[P1 Worker 1] Saved runs/p1_journal/p1_worker_1.json
