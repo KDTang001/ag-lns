@@ -17,6 +17,7 @@ from .absrr import (
     PlanState,
     PerturbationTrace,
     TimeStratifiedPheromone,
+    WallClockBudget,
     construct_dp_warmstart_plan,
     construct_greedy_initial_plan,
     dp_single_agent_pass,
@@ -196,12 +197,15 @@ def solve_dyna_search(
       - uniform_effort=True : uniform effort spread (w/o Adjoint Water-Filling)
       - repair_sweeps=0, polish_init=False : w/o FBA-BSRR Local Repair
     """
-    t_start = time.perf_counter()
-    deadline = (t_start + float(wall_budget_s)) if wall_budget_s is not None else None
+    budget = WallClockBudget(wall_budget_s=wall_budget_s, anytime_log=anytime_log)
     rng = np.random.default_rng(seed)
     pheromone = TimeStratifiedPheromone(inst, num_epochs=num_epochs, rho=rho)
     if dp_warmstart:
-        dp_dl = (t_start + float(dp_warmstart_frac) * float(wall_budget_s)) if wall_budget_s is not None else None
+        dp_dl = (
+            (budget.t_start + float(dp_warmstart_frac) * float(wall_budget_s))
+            if wall_budget_s is not None
+            else None
+        )
         incumbent = construct_dp_warmstart_plan(
             inst,
             max_sweeps=dp_warmstart_sweeps,
@@ -211,19 +215,19 @@ def solve_dyna_search(
             polish=polish_init,
             dp_deadline=dp_dl,
             rng=rng,
-            anytime_log=anytime_log,
-            t_start=t_start,
+            budget=budget,
         )
     else:
-        incumbent = construct_greedy_initial_plan(
+        inc0 = construct_greedy_initial_plan(
             inst,
             continuous_effort=continuous_effort,
             uniform_effort=uniform_effort,
             use_adjoint_q=use_adjoint_q,
             polish=polish_init,
         )
-        if anytime_log is not None:
-            anytime_log.append((time.perf_counter() - t_start, float(incumbent.cos)))
+        budget.record_initial(inst, inc0, check_feas=True)
+        assert budget.best is not None
+        incumbent = budget.best
     pheromone.update(incumbent)
 
     history: List[float] = [float(incumbent.cos)]
@@ -233,10 +237,10 @@ def solve_dyna_search(
     stagnation_count = 0
     dp_escape_idx = 0
 
-    max_macro = 100000 if deadline is not None else int(num_macro_steps)
-    denom_macro = max((num_macro_steps if deadline is None else max(num_macro_steps, 6)) - 1, 1)
+    max_macro = 100000 if budget.deadline is not None else int(num_macro_steps)
+    denom_macro = max((num_macro_steps if budget.deadline is None else max(num_macro_steps, 6)) - 1, 1)
     for h in range(max_macro):
-        if deadline is not None and h > 0 and time.perf_counter() >= deadline:
+        if budget.expired():
             break
         neural_logits: Optional[List[np.ndarray]] = None
         feats_list: Optional[List[MacroStateFeatures]] = None
@@ -258,6 +262,8 @@ def solve_dyna_search(
                 neural_logits = infer_neural_logits(model, feats_list, device)
                 if static_prior_only:
                     cached_static_logits = neural_logits
+            if budget.expired():
+                break
 
         rec = (
             MacroStepRecord(macro_step=h, features_by_type=feats_list or [])
@@ -267,23 +273,24 @@ def solve_dyna_search(
 
         improved_in_macro = False
         for _s in range(inner_iters):
-            if deadline is not None and (h > 0 or _s > 0) and time.perf_counter() >= deadline:
+            if budget.expired():
                 break
             iter_traces: List[PerturbationTrace] = []
             trace_rewards: List[float] = []
-            iter_cands: List[PlanState] = []
-            iter_rewards: List[float] = []
 
+            assert budget.best is not None
+            incumbent_iter_start = budget.best
+            prev_best_cos = incumbent_iter_start.cos
             shared_win = sample_perturbation_window(
                 inst, rng, window_len=window_len, tail_prob=0.35, full_agent_prob=0.20
             )
 
             for a_idx in range(num_ants):
-                if deadline is not None and (h > 0 or _s > 0) and a_idx > 0 and time.perf_counter() >= deadline:
+                if budget.expired():
                     break
                 cand, tr = perturb_and_repair(
                     inst,
-                    incumbent,
+                    incumbent_iter_start,
                     pheromone,
                     rng,
                     neural_logits=neural_logits,
@@ -300,24 +307,19 @@ def solve_dyna_search(
                     record_trace=record_for_ppo,
                     forced_window=shared_win,
                 )
-                iter_cands.append(cand)
-                iter_rewards.append(float(cand.cos))
-                if tr is not None:
+                if budget.try_accept(inst, cand, check_feas=True, clone=False):
+                    improved_in_macro = True
+                if tr is not None and not budget.expired():
                     iter_traces.append(tr)
                     trace_rewards.append(float(cand.cos))
 
-            best_idx = int(np.argmax(iter_rewards))
-            prev_best_cos = incumbent.cos
-            best_cand = iter_cands[best_idx]
-            if best_cand.cos > incumbent.cos + 1e-12 and (
-                inst.max_turn_deg is None or check_trajectory_feasibility(inst, best_cand.paths).feasible
-            ):
-                incumbent = best_cand
-                improved_in_macro = True
+            assert budget.best is not None
+            incumbent = budget.best
+            if budget.expired():
+                history.append(float(incumbent.cos))
+                break
             pheromone.update(incumbent)
             history.append(float(incumbent.cos))
-            if anytime_log is not None:
-                anytime_log.append((time.perf_counter() - t_start, float(incumbent.cos)))
 
             if rec is not None and iter_traces:
                 r_arr = np.asarray(trace_rewards, dtype=np.float64)
@@ -337,9 +339,8 @@ def solve_dyna_search(
             and dp_warmstart
             and not improved_in_macro
             and ((h + 1) % dp_escape_every == 0)
-            and (deadline is None or time.perf_counter() < deadline)
+            and not budget.expired()
         ):
-            cand_dp: Optional[PlanState] = None
             if dp_escape_idx % 2 == 0:
                 k_esc = ((dp_escape_idx // 2) + int(rng.integers(0, inst.num_agents))) % inst.num_agents
                 atype_esc = inst.agents[k_esc].agent_type
@@ -358,63 +359,88 @@ def solve_dyna_search(
                     continuous_effort=continuous_effort, uniform_effort=uniform_effort,
                     use_adjoint_q=use_adjoint_q, edge_bias=edge_bias, rew_noise=rew_noise,
                 )
-                if cand_dp is not None and polish_init and repair_sweeps > 0:
-                    fba_bsrr_window(
-                        inst, cand_dp, 0, inst.horizon - 1, max_sweeps=repair_sweeps,
-                        continuous_effort=continuous_effort, uniform_effort=uniform_effort,
-                        use_adjoint_q=use_adjoint_q, rng=rng,
-                    )
+                if cand_dp is not None:
+                    if budget.try_accept(inst, cand_dp, check_feas=True, clone=False):
+                        improved_in_macro = True
+                    if polish_init and repair_sweeps > 0 and not budget.expired():
+                        work_dp = cand_dp.clone(copy_cache=True)
+                        for _rs in range(repair_sweeps):
+                            if budget.expired():
+                                break
+                            prev_dp_c = work_dp.cos
+                            _, mv_dp = fba_bsrr_window(
+                                inst, work_dp, 0, inst.horizon - 1, max_sweeps=1,
+                                continuous_effort=continuous_effort, uniform_effort=uniform_effort,
+                                use_adjoint_q=use_adjoint_q, rng=rng, deadline=budget.deadline,
+                            )
+                            if budget.try_accept(inst, work_dp, check_feas=True, clone=True):
+                                improved_in_macro = True
+                            if mv_dp == 0 or work_dp.cos <= prev_dp_c + 1e-12:
+                                break
             else:
                 warm_j = _sample_joint_neural_pheromone_plan(
                     inst, pheromone, neural_logits, rng, temp=0.35, gamma_neural=gamma_neural,
-                    continuous_effort=continuous_effort, uniform_effort=uniform_effort, deadline=deadline,
+                    continuous_effort=continuous_effort, uniform_effort=uniform_effort,
+                    deadline=budget.deadline,
                 )
-                if warm_j is not None:
+                if warm_j is not None and not budget.expired():
+                    if budget.try_accept(inst, warm_j, check_feas=True, clone=False):
+                        improved_in_macro = True
+                    work_j = warm_j.clone(copy_cache=True)
                     for _sw_j in range(4):
-                        if deadline is not None and time.perf_counter() >= deadline:
+                        if budget.expired():
                             break
                         sw_imp = False
                         for k_j in range(inst.num_agents):
-                            if deadline is not None and time.perf_counter() >= deadline:
+                            if budget.expired():
                                 break
                             c_j = dp_single_agent_pass(
-                                inst, warm_j, k_j,
+                                inst, work_j, k_j,
                                 continuous_effort=continuous_effort, uniform_effort=uniform_effort,
                                 use_adjoint_q=use_adjoint_q,
                             )
-                            if c_j is not None and c_j.cos > warm_j.cos + 1e-12:
-                                warm_j = c_j
+                            if c_j is not None and c_j.cos > work_j.cos + 1e-12:
+                                work_j = c_j
                                 sw_imp = True
-                        if polish_init and repair_sweeps > 0:
-                            pc_j = warm_j.cos
-                            _, mv_j = fba_bsrr_window(
-                                inst, warm_j, 0, inst.horizon - 1, max_sweeps=repair_sweeps,
-                                continuous_effort=continuous_effort, uniform_effort=uniform_effort,
-                                use_adjoint_q=use_adjoint_q, rng=rng,
-                            )
-                            if mv_j > 0 and warm_j.cos > pc_j + 1e-12:
+                                if budget.try_accept(inst, work_j, check_feas=True, clone=False):
+                                    improved_in_macro = True
+                        if polish_init and repair_sweeps > 0 and not budget.expired():
+                            work_p = work_j.clone(copy_cache=True)
+                            for _rj in range(repair_sweeps):
+                                if budget.expired():
+                                    break
+                                pc_j = work_p.cos
+                                _, mv_j = fba_bsrr_window(
+                                    inst, work_p, 0, inst.horizon - 1, max_sweeps=1,
+                                    continuous_effort=continuous_effort, uniform_effort=uniform_effort,
+                                    use_adjoint_q=use_adjoint_q, rng=rng, deadline=budget.deadline,
+                                )
+                                if mv_j == 0 or work_p.cos <= pc_j + 1e-12:
+                                    break
+                                if budget.expired():
+                                    break
+                                work_j = work_p.clone(copy_cache=True)
                                 sw_imp = True
+                                if budget.try_accept(inst, work_j, check_feas=True, clone=False):
+                                    improved_in_macro = True
                         if not sw_imp:
                             break
-                    cand_dp = warm_j
             dp_escape_idx += 1
 
-            if cand_dp is not None and cand_dp.cos > incumbent.cos + 1e-12 and (
-                inst.max_turn_deg is None or check_trajectory_feasibility(inst, cand_dp.paths).feasible
-            ):
-                incumbent = cand_dp
-                improved_in_macro = True
+            assert budget.best is not None
+            incumbent = budget.best
+            if improved_in_macro and not budget.expired():
                 pheromone.update(incumbent)
                 history.append(float(incumbent.cos))
-                if anytime_log is not None:
-                    anytime_log.append((time.perf_counter() - t_start, float(incumbent.cos)))
 
         prev_improved = improved_in_macro
         stagnation_count = 0 if improved_in_macro else (stagnation_count + 1)
         if rec is not None:
             macro_records.append(rec)
 
-    return incumbent, history, macro_records
+    assert budget.best is not None
+    final_plan = budget.best if budget.best.b is not None else populate_cache(inst, budget.best)
+    return final_plan, history, macro_records
 
 
 def extract_ngasp_static_features(inst: SparseSearchInstance, atype: int = 0):
@@ -474,8 +500,7 @@ def solve_ngasp(
     anytime_log: Optional[List[Tuple[float, float]]] = None,
 ) -> Tuple[PlanState, List[float]]:
     """Faithful NGASP (TEVC 2026) inference baseline (extended cleanly to K >= 1 agents)."""
-    t_start = time.perf_counter()
-    deadline = (t_start + float(wall_budget_s)) if wall_budget_s is not None else None
+    budget = WallClockBudget(wall_budget_s=wall_budget_s, anytime_log=anytime_log)
     rng = np.random.default_rng(seed)
     K, T, N = inst.num_agents, inst.horizon, inst.num_cells
     M = inst.M_csr
@@ -501,13 +526,17 @@ def solve_ngasp(
     taus = [np.full(len(tbl.edge_src), tau_min, dtype=np.float64) for tbl in inst.type_tables]
     coords = inst.coords() if inst.max_turn_deg is not None else None
 
-    global_best: Optional[PlanState] = None
     history: List[float] = []
+    if budget.expired():
+        cmv_fb = solve_cmv(inst, competitive=True, continuous_effort=continuous_effort)
+        budget.record_initial(inst, cmv_fb, check_feas=True)
+        assert budget.best is not None
+        return populate_cache(inst, budget.best), [float(budget.best.cos)]
 
-    max_iters = 100000 if deadline is not None else int(num_iters)
-    denom_iters = max(1, (num_iters if deadline is None else max(num_iters, 24)) - 1)
+    max_iters = 100000 if budget.deadline is not None else int(num_iters)
+    denom_iters = max(1, (num_iters if budget.deadline is None else max(num_iters, 24)) - 1)
     for it in range(max_iters):
-        if deadline is not None and it > 0 and time.perf_counter() >= deadline:
+        if it > 0 and budget.expired():
             break
         frac = min(1.0, it / denom_iters)
         temp = 1.0 - 0.3 * frac
@@ -516,7 +545,7 @@ def solve_ngasp(
 
         iter_best: Optional[PlanState] = None
         for a_idx in range(num_ants):
-            if deadline is not None and it > 0 and a_idx > 0 and time.perf_counter() >= deadline:
+            if (it > 0 or a_idx > 0) and budget.expired():
                 break
             paths = np.zeros((K, T), dtype=np.int32)
             efforts = [
@@ -528,6 +557,9 @@ def solve_ngasp(
             ant_failed = False
 
             for t in range(T):
+                if (it > 0 or a_idx > 0) and budget.expired():
+                    ant_failed = True
+                    break
                 b_rem = b_cur.copy()
                 for k in range(K):
                     atype = inst.agents[k].agent_type
@@ -585,17 +617,21 @@ def solve_ngasp(
                 cand = PlanState(paths=paths, efforts=efforts, cos=float(1.0 - b_rem.sum()))
             else:
                 cand = populate_cache(inst, PlanState(paths=paths, efforts=efforts, cos=0.0))
+            budget.try_accept(inst, cand, check_feas=False, clone=False)
             if iter_best is None or cand.cos > iter_best.cos:
                 iter_best = cand
 
+        if budget.best is None:
+            cmv_fb = solve_cmv(inst, competitive=True, continuous_effort=continuous_effort)
+            budget.record_initial(inst, cmv_fb, check_feas=True)
+        assert budget.best is not None
+        if budget.expired():
+            history.append(float(budget.best.cos))
+            break
         if iter_best is None:
-            if global_best is None:
-                global_best = solve_cmv(inst, competitive=True, continuous_effort=continuous_effort)
-            iter_best = global_best
-        if global_best is None or iter_best.cos > global_best.cos:
-            global_best = iter_best
+            iter_best = budget.best
 
-        tau_max = max(tau_min * 2.0, global_best.cos * 20.0)
+        tau_max = max(tau_min * 2.0, budget.best.cos * 20.0)
         for atype in range(len(taus)):
             taus[atype] *= rho
         for k in range(K):
@@ -612,9 +648,7 @@ def solve_ngasp(
                         taus[atype][eid] += iter_best.cos
         for atype in range(len(taus)):
             np.clip(taus[atype], tau_min, tau_max, out=taus[atype])
-        history.append(float(global_best.cos))
-        if anytime_log is not None:
-            anytime_log.append((time.perf_counter() - t_start, float(global_best.cos)))
+        history.append(float(budget.best.cos))
 
-    assert global_best is not None
-    return populate_cache(inst, global_best), history
+    assert budget.best is not None
+    return populate_cache(inst, budget.best), history

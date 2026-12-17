@@ -1,4 +1,3 @@
-[P1_WallClock_Vortex25_2s] n=20, seeds=2, wall=2.0 | Friedman chi2=166.22, p=1.68e-30
-[P1_WallClock_DEM25_2s] n=20, seeds=2, wall=2.0 | Friedman chi2=170.22, p=2.50e-31
-[P1_WallClock_Smooth64_5s] n=12, seeds=1, wall=5.0 | Friedman chi2=103.54, p=1.06e-17
-[P1 Worker 0] Saved runs/p1_journal/p1_worker_0.json
+[P1_WallClock_Vortex25_2s] n=20, wall=2.0 | Friedman chi2=175.03, p=2.52e-32
+[P1_WallClock_DEM25_2s] n=20, wall=2.0 | Friedman chi2=169.35, p=3.79e-31
+[P1_WallClock_Smooth64_5s] n=12, wall=5.0 | Friedman chi2=105.60, p=4.10e-18

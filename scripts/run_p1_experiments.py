@@ -20,6 +20,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import time
@@ -190,12 +191,13 @@ def compute_stats_summary(
 def _sample_anytime(log: List[Tuple[float, float]], checkpoints: List[float]) -> List[float]:
     if not log:
         return [0.0] * len(checkpoints)
-    vals = []
+    vals: List[float] = []
     for t_c in checkpoints:
-        best = log[0][1]
+        best = 0.0
         for t_l, c_l in log:
             if t_l <= t_c + 1e-9:
-                best = c_l
+                if c_l > best:
+                    best = c_l
             else:
                 break
         vals.append(float(best))
@@ -213,6 +215,10 @@ def evaluate_method_suite(
     methods = [r[0] for r in runners]
     per_inst_scores: Dict[str, List[float]] = {m: [] for m in methods}
     per_inst_times: Dict[str, List[float]] = {m: [] for m in methods}
+    raw_cos_by_method: Dict[str, List[float]] = {m: [] for m in methods}
+    last_accept_by_method: Dict[str, List[float]] = {m: [] for m in methods}
+    max_mismatch_by_method: Dict[str, float] = {m: 0.0 for m in methods}
+    within_budget_ok: Dict[str, int] = {m: 0 for m in methods}
     feas_ok: Dict[str, int] = {m: 0 for m in methods}
     feas_tot: Dict[str, int] = {m: 0 for m in methods}
     max_turn: Dict[str, float] = {m: 0.0 for m in methods}
@@ -225,11 +231,12 @@ def evaluate_method_suite(
         else []
     )
     anytime_accum: Dict[str, List[List[float]]] = {m: [] for m in methods}
+    per_instance_records: List[Dict[str, Any]] = []
     has_turn = any(inst.max_turn_deg is not None for inst in instances)
 
     for idx, inst in enumerate(instances):
         for m, run_fn in runners:
-            sc_l, tm_l = [], []
+            sc_l, tm_l, raw_l = [], [], []
             for sd in range(n_seeds):
                 seed = 5000 + 1000 * sd + idx
                 t0 = time.perf_counter()
@@ -243,11 +250,80 @@ def evaluate_method_suite(
                     max_turn[m] = float(rep.max_turn_deg)
                 turn_viols[m] += int(rep.num_turn_violations)
                 stalls[m] += int(rep.num_stalls)
-                sc_l.append(float(plan.cos))
+
+                raw_cos = float(plan.cos)
+                alog_clean = [(float(t_l), float(c_l)) for (t_l, c_l) in alog]
+                if wall_budget_s is not None:
+                    alog_within = [
+                        (t_l, c_l) for (t_l, c_l) in alog_clean if t_l <= float(wall_budget_s) + 1e-9
+                    ]
+                    strict_cos = float(alog_within[-1][1]) if alog_within else 0.0
+                    last_acc_t = (
+                        float(alog_within[-1][0])
+                        if alog_within
+                        else (float(alog_clean[-1][0]) if alog_clean else float(dt))
+                    )
+                    effective_cos = strict_cos if rep.feasible else 0.0
+                    cos_mismatch = abs(raw_cos - strict_cos)
+                    if cos_mismatch > max_mismatch_by_method[m]:
+                        max_mismatch_by_method[m] = float(cos_mismatch)
+                    in_budget = bool(
+                        alog_within
+                        and last_acc_t <= float(wall_budget_s) + 1e-9
+                        and cos_mismatch <= 1e-6
+                    )
+                    if in_budget:
+                        within_budget_ok[m] += 1
+                    else:
+                        print(
+                            f"[STRICT_CUTOFF_WARN] {suite_name} inst={idx} sd={sd} {m}: "
+                            f"raw={raw_cos:.6f} strict={strict_cos:.6f} t_acc={last_acc_t:.4f}s dt={dt:.4f}s",
+                            flush=True,
+                        )
+                    anytime_vals = _sample_anytime(alog_within, ckpts)
+                    anytime_accum[m].append(anytime_vals)
+                else:
+                    strict_cos = raw_cos
+                    last_acc_t = float(alog_clean[-1][0]) if alog_clean else float(dt)
+                    effective_cos = raw_cos
+                    cos_mismatch = 0.0
+                    in_budget = True
+                    anytime_vals = []
+
+                sc_l.append(float(effective_cos))
+                raw_l.append(float(raw_cos))
                 tm_l.append(float(dt))
-                if ckpts:
-                    anytime_accum[m].append(_sample_anytime(alog, ckpts))
+                last_accept_by_method[m].append(float(last_acc_t))
+
+                if wall_budget_s is not None:
+                    per_instance_records.append(
+                        dict(
+                            suite=suite_name,
+                            wall_budget_s=float(wall_budget_s),
+                            instance_idx=int(idx),
+                            seed_idx=int(sd),
+                            eval_seed=int(seed),
+                            method=m,
+                            strict_budget_cos=float(effective_cos),
+                            raw_returned_cos=float(raw_cos),
+                            log_cos_at_budget=float(strict_cos),
+                            cos_mismatch=float(cos_mismatch),
+                            runtime_s=float(dt),
+                            last_accept_t_s=float(last_acc_t),
+                            within_budget=bool(in_budget),
+                            feasible=bool(rep.feasible),
+                            max_turn_deg=float(rep.max_turn_deg),
+                            turn_violations=int(rep.num_turn_violations),
+                            stalls=int(rep.num_stalls),
+                            num_log_events=int(len(alog_clean)),
+                            anytime_t=ckpts,
+                            anytime_cos=anytime_vals,
+                            anytime_log=alog_clean,
+                        )
+                    )
+
             per_inst_scores[m].append(float(np.mean(sc_l)))
+            raw_cos_by_method[m].append(float(np.mean(raw_l)))
             per_inst_times[m].append(float(np.mean(tm_l)))
 
     extra: Dict[str, Dict[str, Any]] = {}
@@ -260,6 +336,13 @@ def evaluate_method_suite(
             turn_violations=turn_viols[m],
             stalls=stalls[m],
         )
+        if wall_budget_s is not None:
+            rec["raw_returned_cos_mean"] = float(np.mean(raw_cos_by_method[m]))
+            rec["mean_last_accept_t_s"] = float(np.mean(last_accept_by_method[m]))
+            rec["max_last_accept_t_s"] = float(np.max(last_accept_by_method[m]))
+            rec["max_runtime_s"] = float(max(r["runtime_s"] for r in per_instance_records if r["method"] == m))
+            rec["within_budget_runs"] = int(within_budget_ok[m])
+            rec["max_cos_mismatch"] = float(max_mismatch_by_method[m])
         if ckpts and anytime_accum[m]:
             rec["anytime_t"] = ckpts
             rec["anytime_cos"] = np.mean(np.asarray(anytime_accum[m], dtype=np.float64), axis=0).tolist()
@@ -270,6 +353,8 @@ def evaluate_method_suite(
     )
     summary["has_turn_limit"] = has_turn
     summary["wall_budget_s"] = wall_budget_s
+    if wall_budget_s is not None:
+        summary["per_instance_records"] = per_instance_records
     print(
         f"[{suite_name}] n={len(instances)}, seeds={n_seeds}, wall={wall_budget_s} | "
         f"Friedman chi2={summary['friedman_chi2']:.2f}, p={summary['friedman_p']:.2e}",
@@ -366,16 +451,20 @@ def run_train_seed(args) -> None:
     print(f"[Seed {s_idx}] Done -> {sdir}", flush=True)
 
 
-def _warmup_numba_solvers(dyna_m, device) -> None:
-    """Trigger Numba JIT compilation before any timed wall-clock or benchmark runs."""
+def _warmup_numba_solvers(dyna_m, device, ng_m=None) -> None:
+    """Trigger Numba JIT and PyTorch graph inference warmup before timed wall-clock runs."""
     for turn in (None, 60.0):
         w = generate_ma_ospv_instance(
             grid_h=12, grid_w=12, horizon=16, num_agents=2, heterogeneous=False,
             obstacle_ratio=0.05, num_modes=2, effort_budget=2, max_turn_deg=turn, seed=11,
         )
+        solve_pdg(w, num_samples=2, seed=0)
+        solve_fab_pointwise(w, max_sweeps=2, seed=0)
         solve_fab_dp(w, max_iters=2, seed=0)
         solve_perturbative_aco(w, num_iters=2, num_ants=2, window_len=6, repair_sweeps=1, seed=0)
         solve_dyna_search(w, dyna_m, device, num_macro_steps=2, inner_iters=1, num_ants=2, window_len=6, repair_sweeps=1, seed=0)
+        if ng_m is not None:
+            solve_ngasp(w, ng_m, device, num_iters=2, num_ants=2, seed=0)
 
 
 def run_eval_worker(args) -> None:
@@ -385,7 +474,7 @@ def run_eval_worker(args) -> None:
 
     os.makedirs(args.out_dir, exist_ok=True)
     dyna_m, ng_m = load_models(args.out_dir, seed_idx=0, device=device)
-    _warmup_numba_solvers(dyna_m, device)
+    _warmup_numba_solvers(dyna_m, device, ng_m=ng_m)
 
     wid = args.worker_id
     out: Dict[str, Any] = {}
@@ -397,7 +486,7 @@ def run_eval_worker(args) -> None:
                 t0 = time.perf_counter()
                 p = solve_cmv(inst, competitive=True)
                 dt = time.perf_counter() - t0
-                return p, [(dt, float(p.cos)), (budget_s, float(p.cos))]
+                return p, [(dt, float(p.cos))]
 
             def _pdg(inst, sd):
                 lg = []
@@ -726,6 +815,45 @@ def run_aggregate(args) -> None:
     with open(summary_path, "w", encoding="utf-8") as f:
         json.dump({"train_seeds": seed_logs, "results": merged}, f, indent=2)
 
+    # Export complete per-instance wall-clock records to CSV
+    wc_rows: List[Dict[str, Any]] = []
+    for key, sdata in merged.items():
+        if isinstance(sdata, dict) and sdata.get("wall_budget_s") is not None and sdata.get("per_instance_records"):
+            for rec in sdata["per_instance_records"]:
+                avals = rec.get("anytime_cos", [])
+                wc_rows.append(
+                    dict(
+                        suite=rec["suite"],
+                        wall_budget_s=rec["wall_budget_s"],
+                        instance_idx=rec["instance_idx"],
+                        seed_idx=rec["seed_idx"],
+                        eval_seed=rec["eval_seed"],
+                        method=rec["method"],
+                        strict_budget_cos=f"{rec['strict_budget_cos']:.10f}",
+                        raw_returned_cos=f"{rec['raw_returned_cos']:.10f}",
+                        cos_mismatch=f"{rec['cos_mismatch']:.3e}",
+                        runtime_s=f"{rec['runtime_s']:.6f}",
+                        last_accept_t_s=f"{rec['last_accept_t_s']:.6f}",
+                        within_budget=rec["within_budget"],
+                        feasible=rec["feasible"],
+                        max_turn_deg=f"{rec['max_turn_deg']:.4f}",
+                        turn_violations=rec["turn_violations"],
+                        stalls=rec["stalls"],
+                        num_log_events=rec["num_log_events"],
+                        anytime_t10=f"{avals[0]:.10f}" if len(avals) > 0 else "",
+                        anytime_t25=f"{avals[1]:.10f}" if len(avals) > 1 else "",
+                        anytime_t50=f"{avals[2]:.10f}" if len(avals) > 2 else "",
+                        anytime_t75=f"{avals[3]:.10f}" if len(avals) > 3 else "",
+                        anytime_t100=f"{avals[4]:.10f}" if len(avals) > 4 else "",
+                    )
+                )
+    if wc_rows:
+        csv_path = os.path.join(args.out_dir, "wallclock_per_instance.csv")
+        with open(csv_path, "w", encoding="utf-8", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=list(wc_rows[0].keys()))
+            writer.writeheader()
+            writer.writerows(wc_rows)
+
     lines = ["# DyNA-Search P1 Critical Experiments (Equal Time, Classical FAB, Random-Perturb, Multi-Seed, Unseen)\n"]
     for key, sdata in merged.items():
         if key == "P1_MultiSeed_Stability":
@@ -745,7 +873,16 @@ def run_aggregate(args) -> None:
             f"\n## {key} (n={sdata['n_instances']}, wall={sdata.get('wall_budget_s')}, Friedman $\\chi^2={sdata['friedman_chi2']:.2f}$, $p={sdata['friedman_p']:.2e}$)\n"
         )
         has_turn = bool(sdata.get("has_turn_limit"))
-        if has_turn:
+        is_wc = sdata.get("wall_budget_s") is not None and any(
+            "within_budget_runs" in r for r in sdata["methods"].values()
+        )
+        if has_turn and is_wc:
+            lines.append("| Method | Strict Budget COS ± Std | Max Turn (°) | Feas Rate | Last Accept (s) | Runtime (s) | Rank | W/T/L | Holm-p |")
+            lines.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
+        elif is_wc:
+            lines.append("| Method | Strict Budget COS ± Std | Last Accept (s) | Runtime (s) | Rank | W/T/L | Holm-p |")
+            lines.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: |")
+        elif has_turn:
             lines.append("| Method | Mean COS ± Std | Max Turn (°) | Feas Rate | Time (s) | Rank | W/T/L | Holm-p |")
             lines.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
         else:
@@ -755,7 +892,20 @@ def run_aggregate(args) -> None:
         for m, r in sdata["methods"].items():
             wtl = f"{r['wins']}/{r['ties']}/{r['losses']}" if r["wins"] is not None else "—"
             hp = f"{r['holm_wilcoxon_p']:.4f}" if r["holm_wilcoxon_p"] is not None else "—"
-            if has_turn:
+            if has_turn and is_wc:
+                lines.append(
+                    f"| {m} | {r['cos_mean']:.5f} ± {r['cos_std']:.5f} | {r['max_turn_deg']:.2f}° | "
+                    f"{r['feasible_rate_pct']:.1f}% ({r['feasible_runs']}/{r['total_runs']}) | "
+                    f"{r['mean_last_accept_t_s']:.3f} (max {r['max_last_accept_t_s']:.3f}) | "
+                    f"{r['time_s']:.3f} | {r['friedman_rank']:.2f} | {wtl} | {hp} |"
+                )
+            elif is_wc:
+                lines.append(
+                    f"| {m} | {r['cos_mean']:.5f} ± {r['cos_std']:.5f} | "
+                    f"{r['mean_last_accept_t_s']:.3f} (max {r['max_last_accept_t_s']:.3f}) | "
+                    f"{r['time_s']:.3f} | {r['friedman_rank']:.2f} | {wtl} | {hp} |"
+                )
+            elif has_turn:
                 lines.append(
                     f"| {m} | {r['cos_mean']:.5f} ± {r['cos_std']:.5f} | {r['max_turn_deg']:.2f}° | "
                     f"{r['feasible_rate_pct']:.1f}% ({r['feasible_runs']}/{r['total_runs']}) | {r['time_s']:.3f} | {r['friedman_rank']:.2f} | {wtl} | {hp} |"
@@ -764,6 +914,18 @@ def run_aggregate(args) -> None:
                 lines.append(
                     f"| {m} | {r['cos_mean']:.5f} ± {r['cos_std']:.5f} | {r['time_s']:.3f} | {r['friedman_rank']:.2f} | {wtl} | {hp} |"
                 )
+
+        if is_wc:
+            any_t = next((r.get("anytime_t") for r in sdata["methods"].values() if r.get("anytime_t")), None)
+            if any_t:
+                hdr_t = " | ".join(f"{t:.2f}s" for t in any_t)
+                lines.append(f"\n**{key} Anytime Trajectory (Strict `t <= checkpoint`)**\n")
+                lines.append(f"| Method | {hdr_t} |")
+                lines.append("| :--- | " + " | ".join(":---:" for _ in any_t) + " |")
+                for m, r in sdata["methods"].items():
+                    ac = r.get("anytime_cos", [])
+                    vals_s = " | ".join(f"{v:.5f}" for v in ac) if ac else " | ".join("—" for _ in any_t)
+                    lines.append(f"| {m} | {vals_s} |")
 
     if seed_logs:
         lines.append("\n## P1-4 Validation Training Trajectory Across Independent Seeds\n")

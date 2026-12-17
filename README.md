@@ -31,7 +31,7 @@ dyna_search/
 │   ├── run_v4_journal.py        # Canonical multi-GPU MILP, Suite 1-5B & 8-variant ablation runner
 │   ├── run_p1_experiments.py    # P1 critical suites (Equal Wall-Clock, Classical FAB, Random-Perturb, 4-Seed, Unseen OOD)
 │   └── render_trajectory_gifs.py# Smooth Catmull-Rom 64x64 / 100x100 3-way GIF/PNG renderer
-├── tests/                       # 36 unit tests (adjoint theorems, MILP, Numba DP/FBA parity, PPO, ablations, feasibility)
+├── tests/                       # 37 unit tests (adjoint theorems, MILP, Numba DP/FBA parity, PPO, ablations, feasibility, strict wall-clock cutoff)
 └── runs/
     ├── final_journal/           # Refreshed 4-GPU outputs synced with remote server
     │   ├── dyna_best.pt         # Seed-0 best DP-warmstarted GNN checkpoint
@@ -45,15 +45,16 @@ dyna_search/
     │   └── visuals_smooth/      # 64x64 & 100x100 smooth-kinematic 3-way GIFs & PNGs
     └── p1_journal/              # Complete P1 multi-seed, equal wall-clock, FAB & OOD results
         ├── seeds/seed_{0..3}/   # 4 independent PPO + NGASP checkpoints & logs (seeds 101, 202, 303, 404)
-        ├── p1_worker_{0..3}.json# Raw P1 per-worker metrics & anytime COS trajectories
+        ├── p1_worker_{0..3}.json# Raw P1 per-worker metrics, strict anytime logs & per-instance records
+        ├── wallclock_per_instance.csv # Full per-instance strict-budget & anytime CSV (1,012 runs)
         ├── p1_summary.json      # Merged P1 training & evaluation statistics
-        └── p1_tables.md         # Complete P1 markdown comparison tables
+        └── p1_tables.md         # Complete P1 markdown comparison tables & anytime curves
 ```
 
 ## Quickstart & Reproduction
 
 ```bash
-# 1. Run full verification suite (36 tests)
+# 1. Run full verification suite (37 tests)
 pytest -v
 
 # 2. P1 Multi-seed training (run --seed-idx 0..3 across GPUs)

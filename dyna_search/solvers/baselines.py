@@ -29,6 +29,7 @@ from ._numba_kernels import (
 )
 from .absrr import (
     PlanState,
+    WallClockBudget,
     construct_greedy_initial_plan,
     dp_single_agent_pass,
     fba_bsrr_window,
@@ -50,15 +51,12 @@ def solve_pdg(
     anytime_log: Optional[List[Tuple[float, float]]] = None,
 ) -> PlanState:
     """Probability-Density-Guided (PDG) sampling baseline (from NGASP TEVC 2026)."""
-    t_start = time.perf_counter()
-    deadline = (t_start + float(wall_budget_s)) if wall_budget_s is not None else None
+    budget = WallClockBudget(wall_budget_s=wall_budget_s, anytime_log=anytime_log)
     rng = np.random.default_rng(seed)
     K, T = inst.num_agents, inst.horizon
     M = inst.M_csr
     effort_fn = optimal_effort_continuous if continuous_effort else optimal_effort_discrete
 
-    b_cur = inst.poc0.copy()
-    M = inst.M_csr
     coords = inst.coords().astype(np.float64) if inst.max_turn_deg is not None else None
 
     def _rollback_feasible_plan() -> PlanState:
@@ -73,10 +71,9 @@ def solve_pdg(
         efforts_fb = recompute_efforts_along_paths(inst, paths_fb, effort_fn)
         return populate_cache(inst, PlanState(paths=paths_fb, efforts=efforts_fb, cos=0.0))
 
-    best_plan: Optional[PlanState] = None
-    max_samples = 1000000 if deadline is not None else int(num_samples)
+    max_samples = 1000000 if budget.deadline is not None else int(num_samples)
     for smp in range(max_samples):
-        if deadline is not None and smp > 0 and time.perf_counter() >= deadline:
+        if smp > 0 and budget.expired():
             break
         paths = np.zeros((K, T), dtype=np.int32)
         efforts = [
@@ -88,6 +85,9 @@ def solve_pdg(
         sample_failed = False
 
         for t in range(T):
+            if smp > 0 and budget.expired():
+                sample_failed = True
+                break
             b_rem = b_cur.copy()
             for k in range(K):
                 tbl = inst.agent_tables(k)
@@ -127,15 +127,12 @@ def solve_pdg(
         if inst.max_turn_deg is not None and not check_trajectory_feasibility(inst, paths).feasible:
             continue
         cand = populate_cache(inst, PlanState(paths=paths, efforts=efforts, cos=0.0))
-        if best_plan is None or cand.cos > best_plan.cos:
-            best_plan = cand
-            if anytime_log is not None and (smp == 0 or smp % 4 == 0):
-                anytime_log.append((time.perf_counter() - t_start, float(best_plan.cos)))
-    if best_plan is None:
-        best_plan = _rollback_feasible_plan()
-    if anytime_log is not None:
-        anytime_log.append((time.perf_counter() - t_start, float(best_plan.cos)))
-    return best_plan
+        budget.try_accept(inst, cand, check_feas=False, clone=False)
+
+    if budget.best is None:
+        budget.record_initial(inst, _rollback_feasible_plan(), check_feas=False)
+    assert budget.best is not None
+    return budget.best
 
 
 def solve_greedy_vis(
@@ -301,8 +298,7 @@ def _solve_classical_aco_core(
     anytime_log: Optional[List[Tuple[float, float]]] = None,
 ) -> Tuple[PlanState, List[float]]:
     """Faithful classical ACS / DACS with time-collapsed MMAS sparse pheromones (NGASP baselines)."""
-    t_start = time.perf_counter()
-    deadline = (t_start + float(wall_budget_s)) if wall_budget_s is not None else None
+    budget = WallClockBudget(wall_budget_s=wall_budget_s, anytime_log=anytime_log)
     rng = np.random.default_rng(seed)
     K, T, N = inst.num_agents, inst.horizon, inst.num_cells
     M = inst.M_csr
@@ -313,13 +309,12 @@ def _solve_classical_aco_core(
     taus = [np.full(len(tbl.edge_src), tau_min, dtype=np.float64) for tbl in inst.type_tables]
     coords = inst.coords() if inst.max_turn_deg is not None else None
 
-    global_best: Optional[PlanState] = None
     history: List[float] = []
 
-    max_iters = 100000 if deadline is not None else int(num_iters)
-    denom_iters = max(1, (num_iters if deadline is None else max(num_iters, 24)) - 1)
+    max_iters = 100000 if budget.deadline is not None else int(num_iters)
+    denom_iters = max(1, (num_iters if budget.deadline is None else max(num_iters, 24)) - 1)
     for it in range(max_iters):
-        if deadline is not None and it > 0 and time.perf_counter() >= deadline:
+        if it > 0 and budget.expired():
             break
         if dynamic_schedule:
             frac = min(1.0, it / denom_iters)
@@ -331,7 +326,7 @@ def _solve_classical_aco_core(
 
         iter_best: Optional[PlanState] = None
         for a_idx in range(num_ants):
-            if deadline is not None and it > 0 and a_idx > 0 and time.perf_counter() >= deadline:
+            if (it > 0 or a_idx > 0) and budget.expired():
                 break
             paths = np.zeros((K, T), dtype=np.int32)
             efforts = [
@@ -343,6 +338,9 @@ def _solve_classical_aco_core(
             ant_failed = False
 
             for t in range(T):
+                if (it > 0 or a_idx > 0) and budget.expired():
+                    ant_failed = True
+                    break
                 b_rem = b_cur.copy()
                 for k in range(K):
                     atype = inst.agents[k].agent_type
@@ -398,18 +396,22 @@ def _solve_classical_aco_core(
             else:
                 cand = populate_cache(inst, PlanState(paths=paths, efforts=efforts, cos=0.0))
 
+            budget.try_accept(inst, cand, check_feas=False, clone=False)
             if iter_best is None or cand.cos > iter_best.cos:
                 iter_best = cand
 
+        if budget.best is None:
+            cmv_fb = solve_cmv(inst, competitive=True, continuous_effort=continuous_effort)
+            budget.record_initial(inst, cmv_fb, check_feas=True)
+        assert budget.best is not None
+        if budget.expired():
+            history.append(float(budget.best.cos))
+            break
         if iter_best is None:
-            if global_best is None:
-                global_best = solve_cmv(inst, competitive=True, continuous_effort=continuous_effort)
-            iter_best = global_best
-        if global_best is None or iter_best.cos > global_best.cos:
-            global_best = iter_best
+            iter_best = budget.best
 
         # MMAS evaporation + elitist deposit (NGASP Eqs. 34-37)
-        tau_max = max(tau_min * 2.0, global_best.cos * 20.0)
+        tau_max = max(tau_min * 2.0, budget.best.cos * 20.0)
         for atype in range(len(taus)):
             taus[atype] *= rho
         for k in range(K):
@@ -427,12 +429,11 @@ def _solve_classical_aco_core(
         for atype in range(len(taus)):
             np.clip(taus[atype], tau_min, tau_max, out=taus[atype])
 
-        history.append(float(global_best.cos))
-        if anytime_log is not None:
-            anytime_log.append((time.perf_counter() - t_start, float(global_best.cos)))
+        history.append(float(budget.best.cos))
 
-    assert global_best is not None
-    return populate_cache(inst, global_best), history
+    assert budget.best is not None
+    final_plan = populate_cache(inst, budget.best)
+    return final_plan, history
 
 
 def solve_acs(
@@ -483,45 +484,54 @@ def solve_fab_pointwise(
     Under wall_budget_s, performs randomized feasible PDG restarts + FAB sweeps.
     """
     t_start = time.perf_counter()
-    deadline = (t_start + float(wall_budget_s)) if wall_budget_s is not None else None
+    budget = WallClockBudget(wall_budget_s=wall_budget_s, anytime_log=anytime_log, t_start=t_start)
     rng = np.random.default_rng(seed)
 
-    global_best = construct_greedy_initial_plan(
+    init0 = construct_greedy_initial_plan(
         inst, continuous_effort=continuous_effort, use_adjoint_q=True, polish=False
     )
-    history: List[float] = [float(global_best.cos)]
-    if anytime_log is not None:
-        anytime_log.append((time.perf_counter() - t_start, float(global_best.cos)))
+    budget.record_initial(inst, init0, check_feas=True)
+    assert budget.best is not None
+    history: List[float] = [float(budget.best.cos)]
 
-    fba_bsrr_window(
-        inst, global_best, 0, inst.horizon - 1,
-        max_sweeps=max_sweeps, continuous_effort=continuous_effort, use_adjoint_q=True, rng=rng,
-    )
-    history.append(float(global_best.cos))
-    if anytime_log is not None:
-        anytime_log.append((time.perf_counter() - t_start, float(global_best.cos)))
+    def _polish_and_accept(start_plan: PlanState) -> None:
+        work = start_plan.clone(copy_cache=True)
+        for _sw in range(max_sweeps):
+            if budget.expired():
+                break
+            prev_c = work.cos
+            _, mv = fba_bsrr_window(
+                inst, work, 0, inst.horizon - 1,
+                max_sweeps=1, continuous_effort=continuous_effort, use_adjoint_q=True, rng=rng,
+                deadline=budget.deadline,
+            )
+            budget.try_accept(inst, work, check_feas=True, clone=True)
+            if mv == 0 or work.cos <= prev_c + 1e-12:
+                break
 
-    if deadline is not None:
+    _polish_and_accept(budget.best)
+    history.append(float(budget.best.cos))
+
+    if budget.deadline is not None:
         restart = 0
-        while time.perf_counter() < deadline:
+        while not budget.expired(slack_s=1e-4):
             restart += 1
+            rem = budget.remaining()
+            if rem is None or rem <= 1e-4:
+                break
             cand = solve_pdg(
                 inst, num_samples=4, temperature=0.35,
                 continuous_effort=continuous_effort, seed=seed + 1009 * restart,
+                wall_budget_s=rem,
             )
-            fba_bsrr_window(
-                inst, cand, 0, inst.horizon - 1,
-                max_sweeps=max_sweeps, continuous_effort=continuous_effort, use_adjoint_q=True, rng=rng,
-            )
-            if cand.cos > global_best.cos + 1e-12 and (
-                inst.max_turn_deg is None or check_trajectory_feasibility(inst, cand.paths).feasible
-            ):
-                global_best = cand
-            history.append(float(global_best.cos))
-            if anytime_log is not None:
-                anytime_log.append((time.perf_counter() - t_start, float(global_best.cos)))
+            budget.try_accept(inst, cand, check_feas=True, clone=False)
+            if budget.expired():
+                break
+            _polish_and_accept(cand)
+            history.append(float(budget.best.cos))
 
-    return populate_cache(inst, global_best), history
+    assert budget.best is not None
+    return populate_cache(inst, budget.best), history
 
 
 def _fab_dp_single_agent_pass(
@@ -551,41 +561,68 @@ def solve_fab_dp(
     feasible restarts under equal wall_budget_s.
     """
     t_start = time.perf_counter()
-    deadline = (t_start + float(wall_budget_s)) if wall_budget_s is not None else None
+    budget = WallClockBudget(wall_budget_s=wall_budget_s, anytime_log=anytime_log, t_start=t_start)
     rng = np.random.default_rng(seed)
 
-    def _run_dp_fab_from(init_plan: PlanState, best_ref: float) -> Tuple[PlanState, List[float]]:
-        cur_p = init_plan
+    def _run_dp_fab_from(init_plan: PlanState) -> Tuple[PlanState, List[float]]:
+        cur_p = init_plan.clone(copy_cache=True)
         sub_hist: List[float] = []
         for it in range(max_iters):
-            if deadline is not None and time.perf_counter() >= deadline:
+            if budget.expired():
                 break
             improved_any = False
             for k in range(inst.num_agents):
-                if deadline is not None and time.perf_counter() >= deadline:
+                if budget.expired():
                     break
                 cand = _fab_dp_single_agent_pass(inst, cur_p, k, continuous_effort=continuous_effort)
                 if cand is not None:
-                    if cand.cos <= cur_p.cos + 1e-12:
-                        fba_bsrr_window(
-                            inst, cand, 0, inst.horizon - 1, agent_ids=[k],
-                            max_sweeps=2, continuous_effort=continuous_effort, use_adjoint_q=True, rng=rng,
-                        )
                     if cand.cos > cur_p.cos + 1e-12 and (
                         inst.max_turn_deg is None or check_trajectory_feasibility(inst, cand.paths).feasible
                     ):
-                        cur_p = cand
-                        improved_any = True
-            prev_c = cur_p.cos
-            _, moves = fba_bsrr_window(
-                inst, cur_p, 0, inst.horizon - 1,
-                max_sweeps=3, continuous_effort=continuous_effort, use_adjoint_q=True, rng=rng,
-            )
-            if moves > 0 and cur_p.cos > prev_c + 1e-12:
-                improved_any = True
-            sub_hist.append(float(max(best_ref, cur_p.cos)))
-            if anytime_log is not None:
-                anytime_log.append((time.perf_counter() - t_start, float(max(best_ref, cur_p.cos))))
+                        if not budget.expired():
+                            cur_p = cand
+                            improved_any = True
+                            budget.try_accept(inst, cur_p, check_feas=False, clone=False)
+                    elif cand.cos <= cur_p.cos + 1e-12 and not budget.expired():
+                        for _ps in range(2):
+                            if budget.expired():
+                                break
+                            prev_ck = cand.cos
+                            _, mvk = fba_bsrr_window(
+                                inst, cand, 0, inst.horizon - 1, agent_ids=[k],
+                                max_sweeps=1, continuous_effort=continuous_effort, use_adjoint_q=True, rng=rng,
+                                deadline=budget.deadline,
+                            )
+                            if cand.cos > cur_p.cos + 1e-12 and (
+                                inst.max_turn_deg is None or check_trajectory_feasibility(inst, cand.paths).feasible
+                            ):
+                                if budget.expired():
+                                    break
+                                cur_p = cand.clone(copy_cache=True)
+                                improved_any = True
+                                budget.try_accept(inst, cur_p, check_feas=False, clone=False)
+                            if mvk == 0 or cand.cos <= prev_ck + 1e-12:
+                                break
+            if not budget.expired():
+                work_p = cur_p.clone(copy_cache=True)
+                for _swp in range(3):
+                    if budget.expired():
+                        break
+                    prev_c = work_p.cos
+                    _, moves = fba_bsrr_window(
+                        inst, work_p, 0, inst.horizon - 1,
+                        max_sweeps=1, continuous_effort=continuous_effort, use_adjoint_q=True, rng=rng,
+                        deadline=budget.deadline,
+                    )
+                    if moves == 0 or work_p.cos <= prev_c + 1e-12:
+                        break
+                    if budget.expired():
+                        break
+                    cur_p = work_p.clone(copy_cache=True)
+                    improved_any = True
+                    budget.try_accept(inst, cur_p, check_feas=True, clone=False)
+            assert budget.best is not None
+            sub_hist.append(float(budget.best.cos))
             if not improved_any:
                 break
         return cur_p, sub_hist
@@ -593,30 +630,30 @@ def solve_fab_dp(
     init0 = construct_greedy_initial_plan(
         inst, continuous_effort=continuous_effort, use_adjoint_q=True, polish=False
     )
-    history: List[float] = [float(init0.cos)]
-    if anytime_log is not None:
-        anytime_log.append((time.perf_counter() - t_start, float(init0.cos)))
+    budget.record_initial(inst, init0, check_feas=True)
+    assert budget.best is not None
+    history: List[float] = [float(budget.best.cos)]
 
-    global_best, sub0 = _run_dp_fab_from(init0, init0.cos)
+    _, sub0 = _run_dp_fab_from(budget.best)
     history.extend(sub0)
 
-    if deadline is not None:
+    if budget.deadline is not None:
         restart = 0
-        while time.perf_counter() < deadline:
+        while not budget.expired(slack_s=1e-4):
             restart += 1
+            rem = budget.remaining()
+            if rem is None or rem <= 1e-4:
+                break
             warm = solve_pdg(
                 inst, num_samples=4, temperature=0.35,
                 continuous_effort=continuous_effort, seed=seed + 2027 * restart,
+                wall_budget_s=rem,
             )
-            if anytime_log is not None:
-                anytime_log.append((time.perf_counter() - t_start, float(global_best.cos)))
-            cand, sub_h = _run_dp_fab_from(warm, global_best.cos)
-            if cand.cos > global_best.cos + 1e-12 and (
-                inst.max_turn_deg is None or check_trajectory_feasibility(inst, cand.paths).feasible
-            ):
-                global_best = cand
-            history.append(float(global_best.cos))
-            if sub_h:
-                history[-1] = float(max(history[-1], sub_h[-1]))
+            budget.try_accept(inst, warm, check_feas=True, clone=False)
+            if budget.expired():
+                break
+            _, _sub_h = _run_dp_fab_from(warm)
+            history.append(float(budget.best.cos))
 
-    return populate_cache(inst, global_best), history
+    assert budget.best is not None
+    return populate_cache(inst, budget.best), history

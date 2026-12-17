@@ -330,30 +330,89 @@ def test_equal_wall_clock_budget_and_anytime_logs():
     dyna_m = DynamicSearchGNN(hidden_dim=16, num_layers=2, logit_scale=3.0)
     ngasp_m = StaticNGASPNet(hidden_dim=16, num_layers=2)
     dev = torch.device("cpu")
-    budget = 0.25
+    prev_threads = torch.get_num_threads()
+    torch.set_num_threads(1)
+    try:
+        # Warm up Numba DP/repair JIT and PyTorch inference before timing strict wall_budget_s tests
+        solve_fab_dp(inst, max_iters=1, seed=0)
+        solve_dyna_search(inst, dyna_m, dev, num_macro_steps=1, inner_iters=1, num_ants=2, dp_warmstart_sweeps=1, seed=0)
+        solve_ngasp(inst, ngasp_m, dev, num_iters=1, num_ants=2, seed=0)
+        budget = 0.25
 
-    cases = []
-    for name, fn in [
-        ("PDG", lambda log: (solve_pdg(inst, wall_budget_s=budget, anytime_log=log, seed=1), None)[0]),
-        ("ACS", lambda log: solve_acs(inst, num_ants=6, wall_budget_s=budget, anytime_log=log, seed=1)[0]),
-        ("DACS", lambda log: solve_dacs(inst, num_ants=6, wall_budget_s=budget, anytime_log=log, seed=1)[0]),
-        ("NGASP", lambda log: solve_ngasp(inst, ngasp_m, dev, num_ants=6, wall_budget_s=budget, anytime_log=log, seed=1)[0]),
-        ("FAB-Pointwise", lambda log: solve_fab_pointwise(inst, wall_budget_s=budget, anytime_log=log, seed=1)[0]),
-        ("FAB-DP", lambda log: solve_fab_dp(inst, wall_budget_s=budget, anytime_log=log, seed=1)[0]),
-        ("Random-Perturb", lambda log: solve_random_perturb_repair(inst, num_ants=4, wall_budget_s=budget, anytime_log=log, seed=1)[0]),
-        ("Unguided", lambda log: solve_perturbative_aco(inst, num_ants=4, wall_budget_s=budget, anytime_log=log, seed=1)[0]),
-        ("DyNA", lambda log: solve_dyna_search(inst, dyna_m, dev, inner_iters=3, num_ants=4, wall_budget_s=budget, anytime_log=log, seed=1)[0]),
-    ]:
-        alog = []
-        plan = fn(alog)
-        rep = check_plan_feasibility(inst, plan, check_efforts=True)
-        assert rep.feasible and rep.max_turn_deg <= 60.0 + 1e-3, f"{name}: {rep.first_violation}"
-        assert len(alog) >= 1, f"{name} missing anytime log"
-        for i in range(1, len(alog)):
-            assert alog[i][0] >= alog[i - 1][0] - 1e-9
-            assert alog[i][1] >= alog[i - 1][1] - 1e-12
-        cases.append((name, alog[-1][0], plan.cos))
-    assert len(cases) == 9
+        cases = []
+        for name, fn in [
+            ("PDG", lambda log: (solve_pdg(inst, wall_budget_s=budget, anytime_log=log, seed=1), None)[0]),
+            ("ACS", lambda log: solve_acs(inst, num_ants=6, wall_budget_s=budget, anytime_log=log, seed=1)[0]),
+            ("DACS", lambda log: solve_dacs(inst, num_ants=6, wall_budget_s=budget, anytime_log=log, seed=1)[0]),
+            ("NGASP", lambda log: solve_ngasp(inst, ngasp_m, dev, num_ants=6, wall_budget_s=budget, anytime_log=log, seed=1)[0]),
+            ("FAB-Pointwise", lambda log: solve_fab_pointwise(inst, wall_budget_s=budget, anytime_log=log, seed=1)[0]),
+            ("FAB-DP", lambda log: solve_fab_dp(inst, wall_budget_s=budget, anytime_log=log, seed=1)[0]),
+            ("Random-Perturb", lambda log: solve_random_perturb_repair(inst, num_ants=4, wall_budget_s=budget, anytime_log=log, seed=1)[0]),
+            ("Unguided", lambda log: solve_perturbative_aco(inst, num_ants=4, wall_budget_s=budget, anytime_log=log, seed=1)[0]),
+            ("DyNA", lambda log: solve_dyna_search(inst, dyna_m, dev, inner_iters=3, num_ants=4, wall_budget_s=budget, anytime_log=log, seed=1)[0]),
+        ]:
+            alog = []
+            plan = fn(alog)
+            rep = check_plan_feasibility(inst, plan, check_efforts=True)
+            assert rep.feasible and rep.max_turn_deg <= 60.0 + 1e-3, f"{name}: {rep.first_violation}"
+            assert len(alog) >= 1, f"{name} missing anytime log"
+            for i in range(1, len(alog)):
+                assert alog[i][0] >= alog[i - 1][0] - 1e-9
+                assert alog[i][1] >= alog[i - 1][1] - 1e-12
+            assert alog[-1][0] <= budget + 1e-9, f"{name} accepted past budget: {alog[-1][0]:.4f}s > {budget}s"
+            assert abs(float(plan.cos) - float(alog[-1][1])) < 1e-9, (
+                f"{name} returned COS {plan.cos:.8f} != last pre-budget log {alog[-1][1]:.8f}"
+            )
+            cases.append((name, alog[-1][0], plan.cos))
+        assert len(cases) == 9
+
+        # Tight budget stress test where iterative loops definitely hit the deadline mid-flight
+        inst_mid = generate_ma_ospv_instance(
+            grid_h=24, grid_w=24, horizon=36, num_agents=3, heterogeneous=True,
+            obstacle_ratio=0.05, num_modes=4, drift_mode="vortex", drift_strength=2.2,
+            alpha=1.45, nu=2.8, effort_budget=3, max_turn_deg=60.0, seed=707,
+        )
+        tight_budget = 0.25
+        for name, fn in [
+            ("FAB-DP-tight", lambda log: solve_fab_dp(inst_mid, max_iters=12, wall_budget_s=tight_budget, anytime_log=log, seed=2)[0]),
+            ("Unguided-tight", lambda log: solve_perturbative_aco(inst_mid, dp_warmstart_sweeps=6, dp_warmstart_frac=0.58, wall_budget_s=tight_budget, anytime_log=log, seed=2)[0]),
+            ("DyNA-tight", lambda log: solve_dyna_search(inst_mid, dyna_m, dev, inner_iters=2, num_ants=4, dp_warmstart_sweeps=6, dp_warmstart_frac=0.58, dp_escape_every=1, wall_budget_s=tight_budget, anytime_log=log, seed=2)[0]),
+        ]:
+            alog = []
+            plan = fn(alog)
+            rep = check_plan_feasibility(inst_mid, plan, check_efforts=True)
+            assert rep.feasible and rep.max_turn_deg <= 60.0 + 1e-3, f"{name}: {rep.first_violation}"
+            assert len(alog) >= 1
+            assert alog[-1][0] <= tight_budget + 1e-9, f"{name} logged at {alog[-1][0]:.4f}s > {tight_budget}s"
+            assert abs(float(plan.cos) - float(alog[-1][1])) < 1e-9, (
+                f"{name} COS mismatch: plan={plan.cos:.8f} log={alog[-1][1]:.8f}"
+            )
+    finally:
+        torch.set_num_threads(prev_threads)
+
+
+def test_anytime_sampling_and_wallclock_budget_no_leak():
+    """Verify causal anytime sampling (no future leak) and WallClockBudget post-deadline rejection."""
+    import time
+    from dyna_search.solvers.absrr import WallClockBudget, construct_greedy_initial_plan
+    from scripts.run_p1_experiments import _sample_anytime
+
+    log = [(0.45, 0.31), (1.20, 0.48), (1.95, 0.52)]
+    sampled = _sample_anytime(log, [0.20, 0.50, 1.00, 1.50, 2.00])
+    assert sampled == [0.0, 0.31, 0.31, 0.48, 0.52]
+
+    inst = generate_ma_ospv_instance(grid_h=10, grid_w=10, horizon=12, num_agents=2, seed=808)
+    p0 = construct_greedy_initial_plan(inst)
+    alog = []
+    budget = WallClockBudget(wall_budget_s=0.02, anytime_log=alog)
+    assert budget.record_initial(inst, p0)
+    time.sleep(0.035)
+    assert budget.expired()
+    better = p0.clone()
+    better.cos = p0.cos + 0.1
+    assert not budget.try_accept(inst, better, check_feas=False)
+    assert abs(float(budget.best.cos) - float(p0.cos)) < 1e-12
+    assert len(alog) == 1 and alog[0][0] <= 0.02 + 1e-9
 
 
 @pytest.mark.parametrize("max_turn", [None, 60.0])

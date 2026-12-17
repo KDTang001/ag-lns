@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
+import time
 from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -76,6 +77,95 @@ class PlanState:
             b=self.b.copy() if (copy_cache and self.b is not None) else None,
             q=self.q.copy() if (copy_cache and self.q is not None) else None,
         )
+
+
+class WallClockBudget:
+    """Strict wall-clock anytime budget manager and pre-deadline incumbent snapshotter."""
+
+    def __init__(
+        self,
+        wall_budget_s: Optional[float] = None,
+        anytime_log: Optional[List[Tuple[float, float]]] = None,
+        t_start: Optional[float] = None,
+        deadline: Optional[float] = None,
+    ) -> None:
+        now = time.perf_counter()
+        self.t_start: float = float(now if t_start is None else t_start)
+        self.wall_budget_s: Optional[float] = (
+            float(wall_budget_s) if wall_budget_s is not None else None
+        )
+        if deadline is not None:
+            self.deadline: Optional[float] = float(deadline)
+        elif wall_budget_s is not None:
+            self.deadline = self.t_start + float(wall_budget_s)
+        else:
+            self.deadline = None
+        self.anytime_log: Optional[List[Tuple[float, float]]] = anytime_log
+        self.best: Optional[PlanState] = None
+        self.last_accept_dt: float = 0.0
+        self.best_is_strictly_within_budget: bool = True
+
+    def elapsed(self) -> float:
+        return time.perf_counter() - self.t_start
+
+    def remaining(self) -> Optional[float]:
+        if self.deadline is None:
+            return None
+        return max(0.0, self.deadline - time.perf_counter())
+
+    def expired(self, slack_s: float = 0.0) -> bool:
+        return self.deadline is not None and (time.perf_counter() + slack_s) >= self.deadline
+
+    def record_initial(
+        self,
+        inst: SparseSearchInstance,
+        init_plan: PlanState,
+        check_feas: bool = True,
+    ) -> bool:
+        """Record initial feasible plan; keeps fallback best even if init exceeded deadline."""
+        now = time.perf_counter()
+        dt = max(0.0, now - self.t_start)
+        if check_feas and inst.max_turn_deg is not None:
+            if not check_trajectory_feasibility(inst, init_plan.paths).feasible:
+                return False
+        snap = init_plan.clone(copy_cache=True)
+        self.best = snap
+        self.last_accept_dt = dt
+        self.best_is_strictly_within_budget = (self.deadline is None) or (now <= self.deadline)
+        if self.anytime_log is not None:
+            if not self.anytime_log or float(snap.cos) > self.anytime_log[-1][1] + 1e-12:
+                t_log = max(dt, self.anytime_log[-1][0] if self.anytime_log else 0.0)
+                self.anytime_log.append((t_log, float(snap.cos)))
+        return True
+
+    def try_accept(
+        self,
+        inst: SparseSearchInstance,
+        cand: Optional[PlanState],
+        check_feas: bool = True,
+        tol: float = 1e-12,
+        clone: bool = True,
+    ) -> bool:
+        """Accept cand strictly iff timestamp <= deadline, feasible, and strictly improves best.cos."""
+        if cand is None:
+            return False
+        if self.best is None:
+            return self.record_initial(inst, cand, check_feas=check_feas)
+        now = time.perf_counter()
+        if self.deadline is not None and now > self.deadline:
+            return False
+        if float(cand.cos) <= float(self.best.cos) + tol:
+            return False
+        if check_feas and inst.max_turn_deg is not None:
+            if not check_trajectory_feasibility(inst, cand.paths).feasible:
+                return False
+        dt = max(0.0, now - self.t_start)
+        self.best = cand.clone(copy_cache=True) if clone else cand
+        self.last_accept_dt = dt
+        if self.anytime_log is not None:
+            t_log = max(dt, self.anytime_log[-1][0] if self.anytime_log else 0.0)
+            self.anytime_log.append((t_log, float(self.best.cos)))
+        return True
 
 
 def populate_cache(inst: SparseSearchInstance, plan: PlanState) -> PlanState:
@@ -674,6 +764,7 @@ def fba_bsrr_window(
     sync_full_cache: bool = True,
     rng: Optional[np.random.Generator] = None,
     use_numba: bool = True,
+    deadline: Optional[float] = None,
 ) -> Tuple[PlanState, int]:
     """Forward-Backward Alternating Exact Sweep Scope-Restricted Repair (FBA-BSRR).
 
@@ -687,6 +778,8 @@ def fba_bsrr_window(
     -------
     (plan, num_accepted_moves)
     """
+    if deadline is not None and time.perf_counter() >= deadline:
+        return plan, 0
     if plan.b is None or plan.q is None or plan.neg_log_S is None:
         populate_cache(inst, plan)
 
@@ -706,11 +799,44 @@ def fba_bsrr_window(
             eff_pad[k, :, : ek.shape[1]] = ek
 
         act_arr = np.asarray(agent_ids, dtype=np.int32)
-        if rng is not None and len(act_arr) > 1:
-            rng.shuffle(act_arr)
-
         use_turn_limit = inst.max_turn_deg is not None
         cos_min = float(np.cos(np.deg2rad(float(inst.max_turn_deg)))) - 1e-6 if use_turn_limit else -2.0
+
+        if deadline is not None:
+            total_moves = 0
+            modified_any = False
+            for _sw in range(max_sweeps):
+                if time.perf_counter() >= deadline:
+                    break
+                if rng is not None and len(act_arr) > 1:
+                    rng.shuffle(act_arr)
+                sw_cos, sw_moves = fba_bsrr_window_njit(
+                    t_a, t_b, T, float(inst.discount), pk["c_weights"],
+                    1, bool(continuous_effort), bool(uniform_effort),
+                    bool(use_adjoint_q), bool(sync_full_cache),
+                    bool(use_turn_limit), cos_min, pk["coords64"],
+                    act_arr, pk["agent_types"], pk["agent_Q"], pk["agent_has_depot"],
+                    pk["acc_nbrs_all"], pk["acc_deg_all"],
+                    pk["rev_acc_nbrs_all"], pk["rev_acc_deg_all"],
+                    pk["vis_nbrs_all"], pk["vis_w_all"], pk["vis_deg_all"],
+                    pk["m_indptr"], pk["m_indices"], pk["m_data"],
+                    pk["mt_indptr"], pk["mt_indices"], pk["mt_data"],
+                    plan.paths, eff_pad, plan.neg_log_S, plan.S, plan.b, plan.q, float(plan.cos),
+                )
+                plan.cos = float(sw_cos)
+                total_moves += int(sw_moves)
+                if sw_moves > 0:
+                    modified_any = True
+                else:
+                    break
+            if modified_any:
+                for k in range(K):
+                    dv_k = plan.efforts[k].shape[1]
+                    plan.efforts[k][:, :] = eff_pad[k, :, :dv_k]
+            return plan, int(total_moves)
+
+        if rng is not None and len(act_arr) > 1:
+            rng.shuffle(act_arr)
 
         new_cos, total_moves = fba_bsrr_window_njit(
             t_a, t_b, T, float(inst.discount), pk["c_weights"],
@@ -752,6 +878,8 @@ def fba_bsrr_window(
             plan.q[t_step - 1] = c_weights[t_step - 1] - MT.dot(u_t)
 
     for sweep in range(max_sweeps):
+        if deadline is not None and time.perf_counter() >= deadline:
+            break
         sweep_moves = 0
         order = list(agent_ids)
 
@@ -1552,74 +1680,105 @@ def construct_dp_warmstart_plan(
     rng: Optional[np.random.Generator] = None,
     anytime_log: Optional[List[Tuple[float, float]]] = None,
     t_start: Optional[float] = None,
+    budget: Optional[WallClockBudget] = None,
 ) -> PlanState:
     """Stage-1 Adjoint Horizon-DP warm-start followed by optional FBA-BSRR monotonic polish."""
-    import time
+    if budget is None:
+        budget = WallClockBudget(
+            wall_budget_s=None,
+            anytime_log=anytime_log,
+            t_start=t_start,
+            deadline=dp_deadline,
+        )
 
-    best = construct_greedy_initial_plan(
+    if dp_deadline is not None and budget.deadline is not None:
+        eff_dl: Optional[float] = min(float(dp_deadline), float(budget.deadline))
+    else:
+        eff_dl = dp_deadline if dp_deadline is not None else budget.deadline
+
+    init0 = construct_greedy_initial_plan(
         inst,
         continuous_effort=continuous_effort,
         uniform_effort=uniform_effort,
         use_adjoint_q=use_adjoint_q,
         polish=False,
     )
-    if anytime_log is not None and t_start is not None:
-        anytime_log.append((time.perf_counter() - t_start, float(best.cos)))
+    if budget.best is None:
+        budget.record_initial(inst, init0, check_feas=True)
+    else:
+        budget.try_accept(inst, init0, check_feas=True, clone=False)
 
     for _sw in range(max_sweeps):
-        if dp_deadline is not None and time.perf_counter() >= dp_deadline:
+        if eff_dl is not None and time.perf_counter() >= eff_dl:
             break
         improved = False
         for k in range(inst.num_agents):
-            if dp_deadline is not None and time.perf_counter() >= dp_deadline:
+            if eff_dl is not None and time.perf_counter() >= eff_dl:
                 break
+            assert budget.best is not None
             cand = dp_single_agent_pass(
                 inst,
-                best,
+                budget.best,
                 k,
                 continuous_effort=continuous_effort,
                 uniform_effort=uniform_effort,
                 use_adjoint_q=use_adjoint_q,
             )
             if cand is not None:
-                if polish and cand.cos <= best.cos + 1e-12:
-                    fba_bsrr_window(
-                        inst,
-                        cand,
-                        0,
-                        inst.horizon - 1,
-                        agent_ids=[k],
-                        max_sweeps=2,
-                        continuous_effort=continuous_effort,
-                        uniform_effort=uniform_effort,
-                        use_adjoint_q=use_adjoint_q,
-                        rng=rng,
-                    )
-                if cand.cos > best.cos + 1e-12 and (
-                    inst.max_turn_deg is None or check_trajectory_feasibility(inst, cand.paths).feasible
-                ):
-                    best = cand
+                if cand.cos > budget.best.cos + 1e-12:
+                    if budget.try_accept(inst, cand, check_feas=True, clone=False):
+                        improved = True
+                elif polish and (eff_dl is None or time.perf_counter() < eff_dl):
+                    for _ps in range(2):
+                        if eff_dl is not None and time.perf_counter() >= eff_dl:
+                            break
+                        prev_c_k = cand.cos
+                        _, mv_k = fba_bsrr_window(
+                            inst,
+                            cand,
+                            0,
+                            inst.horizon - 1,
+                            agent_ids=[k],
+                            max_sweeps=1,
+                            continuous_effort=continuous_effort,
+                            uniform_effort=uniform_effort,
+                            use_adjoint_q=use_adjoint_q,
+                            rng=rng,
+                            deadline=eff_dl,
+                        )
+                        if budget.try_accept(inst, cand, check_feas=True, clone=True):
+                            improved = True
+                        if mv_k == 0 or cand.cos <= prev_c_k + 1e-12:
+                            break
+        if polish and (eff_dl is None or time.perf_counter() < eff_dl):
+            assert budget.best is not None
+            work_p = budget.best.clone(copy_cache=True)
+            for _p in range(3):
+                if eff_dl is not None and time.perf_counter() >= eff_dl:
+                    break
+                prev_c = work_p.cos
+                _, mv = fba_bsrr_window(
+                    inst,
+                    work_p,
+                    0,
+                    inst.horizon - 1,
+                    max_sweeps=1,
+                    continuous_effort=continuous_effort,
+                    uniform_effort=uniform_effort,
+                    use_adjoint_q=use_adjoint_q,
+                    rng=rng,
+                    deadline=eff_dl,
+                )
+                if mv == 0 or work_p.cos <= prev_c + 1e-12:
+                    break
+                if budget.try_accept(inst, work_p, check_feas=True, clone=True):
                     improved = True
-        if polish:
-            prev_c = best.cos
-            _, mv = fba_bsrr_window(
-                inst,
-                best,
-                0,
-                inst.horizon - 1,
-                max_sweeps=3,
-                continuous_effort=continuous_effort,
-                uniform_effort=uniform_effort,
-                use_adjoint_q=use_adjoint_q,
-                rng=rng,
-            )
-            if mv > 0 and best.cos > prev_c + 1e-12:
-                improved = True
-        if anytime_log is not None and t_start is not None:
-            anytime_log.append((time.perf_counter() - t_start, float(best.cos)))
+                elif budget.expired():
+                    break
         if not improved:
             break
-    return best
+    assert budget.best is not None
+    return budget.best
 
 
 def _run_perturbative_core(
@@ -1644,15 +1803,16 @@ def _run_perturbative_core(
     anytime_log: Optional[List[Tuple[float, float]]] = None,
 ) -> Tuple[PlanState, List[float]]:
     """Shared perturbative ACO / random-perturb / heuristic-perturb + FBA-BSRR runner."""
-    import time
-
-    t_start = time.perf_counter()
-    deadline = (t_start + float(wall_budget_s)) if wall_budget_s is not None else None
+    budget = WallClockBudget(wall_budget_s=wall_budget_s, anytime_log=anytime_log)
 
     rng = np.random.default_rng(seed)
     pheromone = TimeStratifiedPheromone(inst, num_epochs=num_epochs, rho=rho)
     if dp_warmstart:
-        dp_dl = (t_start + float(dp_warmstart_frac) * float(wall_budget_s)) if wall_budget_s is not None else None
+        dp_dl = (
+            (budget.t_start + float(dp_warmstart_frac) * float(wall_budget_s))
+            if wall_budget_s is not None
+            else None
+        )
         incumbent = construct_dp_warmstart_plan(
             inst,
             max_sweeps=dp_warmstart_sweeps,
@@ -1662,35 +1822,36 @@ def _run_perturbative_core(
             polish=polish_init,
             dp_deadline=dp_dl,
             rng=rng,
-            anytime_log=anytime_log,
-            t_start=t_start,
+            budget=budget,
         )
     else:
-        incumbent = construct_greedy_initial_plan(
+        inc0 = construct_greedy_initial_plan(
             inst,
             continuous_effort=continuous_effort,
             uniform_effort=uniform_effort,
             use_adjoint_q=use_adjoint_q,
             polish=polish_init,
         )
-        if anytime_log is not None:
-            anytime_log.append((time.perf_counter() - t_start, float(incumbent.cos)))
+        budget.record_initial(inst, inc0, check_feas=True)
+        incumbent = budget.best
+    assert incumbent is not None
     pheromone.update(incumbent)
 
     history: List[float] = [float(incumbent.cos)]
 
-    max_iters = 100000 if deadline is not None else int(num_iters)
+    max_iters = 100000 if budget.deadline is not None else int(num_iters)
     for it in range(max_iters):
-        if deadline is not None and it > 0 and time.perf_counter() >= deadline:
+        if budget.expired():
             break
-        iter_best = incumbent
+        assert budget.best is not None
+        incumbent_iter_start = budget.best
         shared_win = sample_perturbation_window(inst, rng, window_len=window_len, tail_prob=0.35, full_agent_prob=0.20)
         for a_idx in range(num_ants):
-            if deadline is not None and it > 0 and a_idx > 0 and time.perf_counter() >= deadline:
+            if budget.expired():
                 break
             cand, _ = perturb_and_repair(
                 inst,
-                incumbent,
+                incumbent_iter_start,
                 pheromone,
                 rng,
                 neural_logits=None,
@@ -1707,18 +1868,16 @@ def _run_perturbative_core(
                 record_trace=False,
                 forced_window=shared_win,
             )
-            if cand.cos > iter_best.cos + 1e-12 and (
-                inst.max_turn_deg is None or check_trajectory_feasibility(inst, cand.paths).feasible
-            ):
-                iter_best = cand
-        if iter_best.cos > incumbent.cos + 1e-12:
-            incumbent = iter_best
-        pheromone.update(incumbent)
+            budget.try_accept(inst, cand, check_feas=True, clone=False)
+        assert budget.best is not None
+        incumbent = budget.best
+        if not budget.expired():
+            pheromone.update(incumbent)
         history.append(float(incumbent.cos))
-        if anytime_log is not None:
-            anytime_log.append((time.perf_counter() - t_start, float(incumbent.cos)))
 
-    return incumbent, history
+    assert budget.best is not None
+    final_plan = budget.best if budget.best.b is not None else populate_cache(inst, budget.best)
+    return final_plan, history
 
 
 def solve_perturbative_aco(
