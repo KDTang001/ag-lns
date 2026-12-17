@@ -490,3 +490,33 @@ def test_fast_dp_kernels_exact_equivalence_and_escape(max_turn):
         for nm, pl in [("dp_escape", p_esc), ("cmv_only", p_cmv)]:
             rep = check_plan_feasibility(inst, pl, check_efforts=True)
             assert rep.feasible, f"{nm}: {rep.first_violation}"
+
+
+def test_pdg_respect_num_samples_and_fab_restarts():
+    """Verify solve_pdg(..., respect_num_samples=True) stops after num_samples so FAB restarts run cleanly."""
+    import time
+
+    inst = generate_ma_ospv_instance(
+        grid_h=16, grid_w=16, horizon=24, num_agents=3, heterogeneous=True,
+        num_modes=3, drift_mode="vortex", drift_strength=2.2,
+        effort_budget=3, alpha=1.5, nu=2.6, max_turn_deg=60.0, seed=812,
+    )
+    solve_fab_dp(inst, max_iters=1, seed=0)
+
+    t0 = time.perf_counter()
+    p_pdg = solve_pdg(inst, num_samples=4, wall_budget_s=1.5, respect_num_samples=True, seed=1)
+    dt_pdg = time.perf_counter() - t0
+    assert dt_pdg < 0.5, f"respect_num_samples=True took {dt_pdg:.3f}s instead of stopping at 4 samples"
+    assert check_plan_feasibility(inst, p_pdg, check_efforts=True).feasible
+
+    for name, fn in [
+        ("FAB-Pointwise", lambda log: solve_fab_pointwise(inst, wall_budget_s=0.35, anytime_log=log, seed=7)),
+        ("FAB-DP", lambda log: solve_fab_dp(inst, wall_budget_s=0.35, anytime_log=log, seed=7)),
+    ]:
+        alog = []
+        plan, hist = fn(alog)
+        rep = check_plan_feasibility(inst, plan, check_efforts=True)
+        assert rep.feasible and rep.max_turn_deg <= 60.0 + 1e-3, f"{name}: {rep.first_violation}"
+        assert len(hist) > 3, f"{name} did not enter restarts within 0.35s budget (hist={len(hist)})"
+        assert alog[-1][0] <= 0.35 + 1e-9
+        assert abs(float(plan.cos) - float(alog[-1][1])) < 1e-9

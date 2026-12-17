@@ -31,7 +31,7 @@ dyna_search/
 │   ├── run_v4_journal.py        # Canonical multi-GPU MILP, Suite 1-5B & 8-variant ablation runner
 │   ├── run_p1_experiments.py    # P1 critical suites (Equal Wall-Clock, Classical FAB, Random-Perturb, 4-Seed, Unseen OOD)
 │   └── render_trajectory_gifs.py# Smooth Catmull-Rom 64x64 / 100x100 3-way GIF/PNG renderer
-├── tests/                       # 37 unit tests (adjoint theorems, MILP, Numba DP/FBA parity, PPO, ablations, feasibility, strict wall-clock cutoff)
+├── tests/                       # 38 unit tests (adjoint theorems, MILP, Numba DP/FBA parity, PPO, ablations, feasibility, strict wall-clock cutoff)
 └── runs/
     ├── final_journal/           # Refreshed 4-GPU outputs synced with remote server
     │   ├── dyna_best.pt         # Seed-0 best DP-warmstarted GNN checkpoint
@@ -54,7 +54,7 @@ dyna_search/
 ## Quickstart & Reproduction
 
 ```bash
-# 1. Run full verification suite (37 tests)
+# 1. Run full verification suite (38 tests)
 pytest -v
 
 # 2. P1 Multi-seed training (run --seed-idx 0..3 across GPUs)

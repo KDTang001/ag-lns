@@ -49,6 +49,7 @@ def solve_pdg(
     seed: int = 0,
     wall_budget_s: Optional[float] = None,
     anytime_log: Optional[List[Tuple[float, float]]] = None,
+    respect_num_samples: bool = False,
 ) -> PlanState:
     """Probability-Density-Guided (PDG) sampling baseline (from NGASP TEVC 2026)."""
     budget = WallClockBudget(wall_budget_s=wall_budget_s, anytime_log=anytime_log)
@@ -71,7 +72,11 @@ def solve_pdg(
         efforts_fb = recompute_efforts_along_paths(inst, paths_fb, effort_fn)
         return populate_cache(inst, PlanState(paths=paths_fb, efforts=efforts_fb, cos=0.0))
 
-    max_samples = 1000000 if budget.deadline is not None else int(num_samples)
+    max_samples = (
+        int(num_samples)
+        if (budget.deadline is None or respect_num_samples)
+        else 1000000
+    )
     for smp in range(max_samples):
         if smp > 0 and budget.expired():
             break
@@ -522,7 +527,7 @@ def solve_fab_pointwise(
             cand = solve_pdg(
                 inst, num_samples=4, temperature=0.35,
                 continuous_effort=continuous_effort, seed=seed + 1009 * restart,
-                wall_budget_s=rem,
+                wall_budget_s=rem, respect_num_samples=True,
             )
             budget.try_accept(inst, cand, check_feas=True, clone=False)
             if budget.expired():
@@ -647,7 +652,7 @@ def solve_fab_dp(
             warm = solve_pdg(
                 inst, num_samples=4, temperature=0.35,
                 continuous_effort=continuous_effort, seed=seed + 2027 * restart,
-                wall_budget_s=rem,
+                wall_budget_s=rem, respect_num_samples=True,
             )
             budget.try_accept(inst, warm, check_feas=True, clone=False)
             if budget.expired():

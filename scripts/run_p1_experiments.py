@@ -348,9 +348,33 @@ def evaluate_method_suite(
             rec["anytime_cos"] = np.mean(np.asarray(anytime_accum[m], dtype=np.float64), axis=0).tolist()
         extra[m] = rec
 
-    summary = compute_stats_summary(
-        per_inst_scores, per_inst_times, methods, target_method=target_method, extra=extra
-    )
+    if target_method in per_inst_scores and len(methods) >= 2:
+        summary = compute_stats_summary(
+            per_inst_scores, per_inst_times, methods, target_method=target_method, extra=extra
+        )
+    else:
+        summary = dict(
+            n_instances=len(instances),
+            target_method=target_method,
+            friedman_chi2=float("nan"),
+            friedman_p=float("nan"),
+            methods={
+                m: dict(
+                    cos_mean=float(np.mean(per_inst_scores[m])),
+                    cos_std=float(np.std(per_inst_scores[m])),
+                    time_s=float(np.mean(per_inst_times[m])),
+                    friedman_rank=float("nan"),
+                    wins=None,
+                    ties=None,
+                    losses=None,
+                    raw_wilcoxon_p=None,
+                    holm_wilcoxon_p=None,
+                    **extra.get(m, {}),
+                )
+                for m in methods
+            },
+            per_instance_scores=per_inst_scores,
+        )
     summary["has_turn_limit"] = has_turn
     summary["wall_budget_s"] = wall_budget_s
     if wall_budget_s is not None:
@@ -361,6 +385,75 @@ def evaluate_method_suite(
         flush=True,
     )
     return summary
+
+
+def _merge_patched_wallclock_suite(
+    existing_suite: Dict[str, Any],
+    patched_suite: Dict[str, Any],
+    method_order: List[str],
+    target_method: str = "DyNA-Search (Ours)",
+) -> Dict[str, Any]:
+    """Replace only selected methods in a wall-clock suite and recompute full suite statistics."""
+    patched_recs = patched_suite.get("per_instance_records", [])
+    replaced_methods = {r["method"] for r in patched_recs}
+    kept_recs = [
+        r for r in existing_suite.get("per_instance_records", []) if r["method"] not in replaced_methods
+    ]
+    all_recs = kept_recs + patched_recs
+    rank_map = {m: i for i, m in enumerate(method_order)}
+    all_recs.sort(key=lambda r: (int(r["instance_idx"]), rank_map[r["method"]], int(r["seed_idx"])))
+
+    n_inst = int(existing_suite["n_instances"])
+    wall_budget_s = float(existing_suite["wall_budget_s"])
+    ckpts = [wall_budget_s * f for f in (0.1, 0.25, 0.5, 0.75, 1.0)]
+
+    by_m_inst: Dict[str, Dict[int, List[Dict[str, Any]]]] = {m: {} for m in method_order}
+    for r in all_recs:
+        by_m_inst[r["method"]].setdefault(int(r["instance_idx"]), []).append(r)
+
+    per_inst_scores: Dict[str, List[float]] = {m: [] for m in method_order}
+    per_inst_times: Dict[str, List[float]] = {m: [] for m in method_order}
+    extra: Dict[str, Dict[str, Any]] = {}
+
+    for m in method_order:
+        inst_map = by_m_inst[m]
+        if len(inst_map) != n_inst:
+            raise ValueError(f"Expected {n_inst} instances for {m}, found {len(inst_map)}")
+        raw_means: List[float] = []
+        m_recs: List[Dict[str, Any]] = []
+        for idx in range(n_inst):
+            recs_i = inst_map[idx]
+            per_inst_scores[m].append(float(np.mean([r["strict_budget_cos"] for r in recs_i])))
+            per_inst_times[m].append(float(np.mean([r["runtime_s"] for r in recs_i])))
+            raw_means.append(float(np.mean([r["raw_returned_cos"] for r in recs_i])))
+            m_recs.extend(recs_i)
+
+        extra[m] = dict(
+            feasible_rate_pct=100.0 * sum(1 for r in m_recs if r["feasible"]) / max(1, len(m_recs)),
+            feasible_runs=sum(1 for r in m_recs if r["feasible"]),
+            total_runs=len(m_recs),
+            max_turn_deg=float(max(r["max_turn_deg"] for r in m_recs)),
+            turn_violations=int(sum(r["turn_violations"] for r in m_recs)),
+            stalls=int(sum(r["stalls"] for r in m_recs)),
+            raw_returned_cos_mean=float(np.mean(raw_means)),
+            mean_last_accept_t_s=float(np.mean([r["last_accept_t_s"] for r in m_recs])),
+            max_last_accept_t_s=float(max(r["last_accept_t_s"] for r in m_recs)),
+            max_runtime_s=float(max(r["runtime_s"] for r in m_recs)),
+            within_budget_runs=int(sum(1 for r in m_recs if r["within_budget"])),
+            max_cos_mismatch=float(max(r["cos_mismatch"] for r in m_recs)),
+            anytime_t=ckpts,
+            anytime_cos=np.mean(
+                np.asarray([r["anytime_cos"] for r in m_recs], dtype=np.float64), axis=0
+            ).tolist(),
+        )
+
+    merged_suite = compute_stats_summary(
+        per_inst_scores, per_inst_times, method_order, target_method=target_method, extra=extra
+    )
+    merged_suite["has_turn_limit"] = bool(existing_suite.get("has_turn_limit"))
+    merged_suite["wall_budget_s"] = wall_budget_s
+    merged_suite["per_instance_records"] = all_recs
+    return merged_suite
 
 
 def load_models(out_dir: str, seed_idx: int, device: torch.device):
@@ -538,7 +631,7 @@ def run_eval_worker(args) -> None:
                 p, _, _ = solve_dyna_search(inst, dyna_m, device, inner_iters=2, num_ants=4, gamma_neural=1.4, window_len=12, repair_sweeps=2, dp_warmstart=True, dp_warmstart_sweeps=6, dp_warmstart_frac=0.58, dp_escape_every=1, static_prior_only=False, seed=sd, wall_budget_s=budget_s, anytime_log=lg)
                 return p, lg
 
-            return [
+            all_runners = [
                 ("CMV (ESWA'26)", _cmv),
                 ("PDG", _pdg),
                 ("ACS", _acs),
@@ -551,6 +644,25 @@ def run_eval_worker(args) -> None:
                 ("Static-Prior DyNA", _stat),
                 ("DyNA-Search (Ours)", _dyna),
             ]
+            if only_methods_set is not None:
+                return [r for r in all_runners if r[0] in only_methods_set]
+            return all_runners
+
+        only_methods_set = (
+            {m.strip() for m in args.only_methods.split(",") if m.strip()}
+            if getattr(args, "only_methods", None)
+            else None
+        )
+        full_method_order = [
+            "CMV (ESWA'26)", "PDG", "ACS", "DACS", "NGASP (TEVC'26)",
+            "Classical FAB-Pointwise", "Classical FAB-DP", "Random-Perturb + FBA",
+            "Unguided A-BSRR", "Static-Prior DyNA", "DyNA-Search (Ours)",
+        ]
+        existing_w0: Dict[str, Any] = {}
+        w0_path = os.path.join(args.out_dir, "p1_worker_0.json")
+        if only_methods_set is not None:
+            with open(w0_path, encoding="utf-8") as f:
+                existing_w0 = json.load(f)
 
         wc_vortex = [
             generate_ma_ospv_instance(
@@ -560,8 +672,12 @@ def run_eval_worker(args) -> None:
             )
             for i in range(20)
         ]
-        out["P1_WallClock_Vortex25_2s"] = evaluate_method_suite(
+        res_vortex = evaluate_method_suite(
             "P1_WallClock_Vortex25_2s", wc_vortex, _wc_runners(2.0), n_seeds=2, wall_budget_s=2.0
+        )
+        out["P1_WallClock_Vortex25_2s"] = (
+            _merge_patched_wallclock_suite(existing_w0["P1_WallClock_Vortex25_2s"], res_vortex, full_method_order)
+            if only_methods_set is not None else res_vortex
         )
 
         wc_dem = [
@@ -574,8 +690,12 @@ def run_eval_worker(args) -> None:
             )
             for i in range(20)
         ]
-        out["P1_WallClock_DEM25_2s"] = evaluate_method_suite(
+        res_dem = evaluate_method_suite(
             "P1_WallClock_DEM25_2s", wc_dem, _wc_runners(2.0), n_seeds=2, wall_budget_s=2.0
+        )
+        out["P1_WallClock_DEM25_2s"] = (
+            _merge_patched_wallclock_suite(existing_w0["P1_WallClock_DEM25_2s"], res_dem, full_method_order)
+            if only_methods_set is not None else res_dem
         )
 
         wc_smooth = [
@@ -587,8 +707,12 @@ def run_eval_worker(args) -> None:
             )
             for i in range(12)
         ]
-        out["P1_WallClock_Smooth64_5s"] = evaluate_method_suite(
+        res_smooth = evaluate_method_suite(
             "P1_WallClock_Smooth64_5s", wc_smooth, _wc_runners(5.0), n_seeds=1, wall_budget_s=5.0
+        )
+        out["P1_WallClock_Smooth64_5s"] = (
+            _merge_patched_wallclock_suite(existing_w0["P1_WallClock_Smooth64_5s"], res_smooth, full_method_order)
+            if only_methods_set is not None else res_smooth
         )
 
     elif wid == 1:
@@ -957,6 +1081,7 @@ def main():
     parser.add_argument("--episodes", type=int, default=192)
     parser.add_argument("--ngasp-episodes", type=int, default=280)
     parser.add_argument("--skip-ngasp", action="store_true")
+    parser.add_argument("--only-methods", type=str, default=None)
     parser.add_argument("--out-dir", type=str, default="runs/p1_journal")
     args = parser.parse_args()
 
