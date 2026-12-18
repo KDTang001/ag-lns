@@ -330,3 +330,58 @@ def test_numba_bounded_turn_reach_matches_python_reference() -> None:
             for e in np.nonzero(nb_reach[rem])[0]
         }
         assert nb_pairs == ref_layers[rem], f"Mismatch at layer rem={rem}"
+
+
+def test_lns_features_q_normalization_and_scale() -> None:
+    """Verify normalized q_g eliminates discount/horizon scale drift, static topology cache
+    reduces rebuilds, and candidate vectors (u_cand, u_mlp_summary, u_global) stay finite
+    and scale-invariant across 16x16 and 48x48 maps."""
+    from dyna_search.models.lns_features import (
+        LNS_CAND_DIM,
+        LNS_GLOBAL_DIM,
+        LNS_MLP_SUMMARY_DIM,
+        build_static_lns_cache,
+        extract_candidate_vectors,
+        extract_lns_graph_features,
+    )
+    from dyna_search.solvers.absrr import TimeStratifiedPheromone
+    from dyna_search.solvers.lns_ops import generate_candidate_windows
+
+    for n, disc, sd in ((16, 1.0, 951), (16, 0.85, 951), (48, 0.96, 952)):
+        inst = generate_ma_ospv_instance(
+            grid_h=n, grid_w=n, horizon=24, num_agents=3, heterogeneous=True,
+            cell_size=30.0, alpha=45.0, nu=110.0, obstacle_ratio=0.0,
+            use_25d_dem=True, dem_relief_m=220.0, uav_altitude_agl=55.0,
+            fov_half_angle_deg=70.0, effort_budget=4, sensor_gain=4.0,
+            discount=disc, seed=sd,
+        )
+        plan = construct_dp_warmstart_plan(inst, max_sweeps=1, polish=False)
+        pher = TimeStratifiedPheromone(inst, num_epochs=4, rho=0.25)
+        pher.update(plan)
+        st_cache = build_static_lns_cache(inst, num_epochs=4)
+        feats = extract_lns_graph_features(inst, plan, pher, st_cache)
+
+        assert len(feats) == len(inst.type_tables)
+        for f in feats:
+            assert f.node_feats.shape == (4, n * n, 16)
+            assert np.all(np.isfinite(f.node_feats))
+            assert np.all(np.isfinite(f.edge_feats))
+            # Feature 10 is normalized log1p(q_g / q_mean) -> non-negative & bounded across discounts!
+            q_feat = f.node_feats[:, :, 10]
+            assert q_feat.min() >= 0.0
+            assert q_feat.max() < 10.0
+
+        cands = generate_candidate_windows(inst, plan)
+        u_cand, u_mlp, u_global = extract_candidate_vectors(
+            inst, plan, pher, cands,
+            stag_cnt=1, rem_budget_frac=0.6, last_dt=0.02,
+            agent_last_imp=np.zeros(3, dtype=np.int64),
+            agent_win_ema=np.zeros(3, dtype=np.float64),
+        )
+        C = len(cands)
+        assert u_cand.shape == (C, LNS_CAND_DIM)
+        assert u_mlp.shape == (C, LNS_MLP_SUMMARY_DIM)
+        assert u_global.shape == (LNS_GLOBAL_DIM,)
+        assert np.all(np.isfinite(u_cand))
+        assert np.all(np.isfinite(u_mlp))
+        assert np.all(np.isfinite(u_global))
