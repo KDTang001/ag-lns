@@ -329,6 +329,8 @@ def solve_dyna_lns(
     plan_ver = 0
     chunk_steps: List[Dict[str, Any]] = []
     completed_chunks: List[Dict[str, Any]] = []
+    pending_state: Optional[Tuple[int, Tuple[Any, ...]]] = None
+    was_ctrl_training = bool(getattr(controller, "training", False)) if controller is not None else False
 
     def _build_neural_state(step_idx: int) -> Tuple[Any, ...]:
         nonlocal static_cache, cached_H_list, last_feats, cached_plan_ver
@@ -426,7 +428,11 @@ def solve_dyna_lns(
             assert controller is not None
             import torch
 
-            candidates, masks, u_cand, u_mlp, u_global, H_use, feats = _build_neural_state(m)
+            if pending_state is not None and pending_state[0] == m:
+                candidates, masks, u_cand, u_mlp, u_global, H_use, feats = pending_state[1]
+                pending_state = None
+            else:
+                candidates, masks, u_cand, u_mlp, u_global, H_use, feats = _build_neural_state(m)
             controller.eval()
             with torch.no_grad():
                 act_info = controller.act_and_value(
@@ -475,9 +481,10 @@ def solve_dyna_lns(
                 allow_explore=(temp_idx >= 1),
             )
             if outcome_code == 3:
-                if budget.try_accept(inst, cand_plan, check_feas=True, clone=True):
+                if budget.try_accept(inst, cand_plan, check_feas=True, clone=False):
+                    sync_accepted_window(inst, cand_plan, dirty_win[0], dirty_win[1], ws)
+                    budget.best = cand_plan.clone(copy_cache=True)
                     current_plan = cand_plan
-                    sync_accepted_window(inst, current_plan, dirty_win[0], dirty_win[1], ws)
                     pheromone.update(current_plan)
                     plan_ver += 1
                     stag_cnt = 0
@@ -514,10 +521,11 @@ def solve_dyna_lns(
 
         if record_rollout and act_info is not None:
             delta_best = max(0.0, new_best_cos - prev_best_cos)
+            norm_scale = max(1.0 - warmstart_cos, 1e-3)
             if reward_mode == "efficiency":
-                step_r = 25.0 * delta_best / (op_dt + 0.01)
+                step_r = (0.04 * delta_best / norm_scale) / (op_dt + 0.01)
             else:
-                step_r = delta_best / max(1.0 - warmstart_cos, 1e-3)
+                step_r = delta_best / norm_scale
             chunk_steps.append(
                 {
                     "macro_step": m,
@@ -539,17 +547,20 @@ def solve_dyna_lns(
                 }
             )
             if len(chunk_steps) >= int(rollout_chunk_len) and not budget.expired() and (m + 1) < n_macros:
-                c_n, _, uc_n, um_n, ug_n, H_n, _ = _build_neural_state(m + 1)
+                finished_steps = list(chunk_steps)
+                chunk_steps.clear()
+                next_state = _build_neural_state(m + 1)
+                c_n, _, uc_n, um_n, ug_n, H_n, _ = next_state
                 boot_val = float(
                     controller.value_only(
                         H_n, inst, current_plan, c_n, uc_n, um_n, ug_n, device=device
                     )
                 )
-                chunk_rec = {"steps": list(chunk_steps), "done": False, "bootstrap_value": boot_val}
+                pending_state = (m + 1, next_state)
+                chunk_rec = {"steps": finished_steps, "done": False, "bootstrap_value": boot_val}
                 completed_chunks.append(chunk_rec)
                 if on_chunk_cb is not None:
                     on_chunk_cb(chunk_rec)
-                chunk_steps.clear()
 
     if record_rollout and chunk_steps:
         chunk_rec = {"steps": list(chunk_steps), "done": True, "bootstrap_value": 0.0}
@@ -559,6 +570,8 @@ def solve_dyna_lns(
         chunk_steps.clear()
 
     timing = budget.finalize_timing()
+    if controller is not None and was_ctrl_training:
+        controller.train()
     assert budget.best is not None
     final_best = populate_cache(inst, budget.best.clone(copy_cache=False))
     feas_ok = (

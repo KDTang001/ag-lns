@@ -136,7 +136,7 @@ def _model_mode_and_reward(model_type: str) -> Tuple[str, str, float]:
     if model_type == "static_gnn":
         return "neural_static", "fixed_budget", 1.0
     if model_type == "dynamic_gnn_eff":
-        return "neural_dynamic", "efficiency", 0.97
+        return "neural_dynamic", "efficiency", 1.0
     if model_type == "dynamic_gnn":
         return "neural_dynamic", "fixed_budget", 1.0
     raise ValueError(f"Unknown model_type={model_type}")
@@ -529,7 +529,7 @@ def run_eval_multiseed(args: argparse.Namespace) -> None:
     s_idx = int(args.seed_idx)
     ctrls = {
         m: _load_controller(args.out_dir, m, s_idx, device)
-        for m in ("mlp", "static_gnn", "dynamic_gnn")
+        for m in ("mlp", "static_gnn", "dynamic_gnn", "dynamic_gnn_eff")
     }
     suites = build_gate_suites(smoke=bool(args.smoke))
     target_suites = ("Vortex25_2s", "DEM25_2s", "Real-A_2s", "Real-C_2s")
@@ -537,7 +537,7 @@ def run_eval_multiseed(args: argparse.Namespace) -> None:
 
     for sname in target_suites:
         cfg = suites[sname]
-        insts = cfg["instances"][: (1 if args.smoke else 15)]
+        insts = cfg["instances"]
         b_s = cfg["wall_budget_s"]
 
         def _r(mode: str, ctrl: Optional[Any]):
@@ -555,6 +555,7 @@ def run_eval_multiseed(args: argparse.Namespace) -> None:
             ("Adaptive-ALNS", _r("adaptive_alns", None)),
             ("MLP-PPO", _r("mlp_ppo", ctrls["mlp"])),
             ("Static-GNN-PPO", _r("neural_static", ctrls["static_gnn"])),
+            ("Dynamic-GNN-PPO (Eff)", _r("neural_dynamic", ctrls["dynamic_gnn_eff"])),
             ("Dynamic-GNN-PPO", _r("neural_dynamic", ctrls["dynamic_gnn"])),
         ]
         out["suites"][sname] = evaluate_wallclock_lns_suite(
@@ -616,6 +617,7 @@ def run_aggregate_all(args: argparse.Namespace) -> None:
     md.append("")
 
     # 2. Main Equal Wall-Clock & Real-DEM Tables
+    md.append("## 2. Single-Checkpoint Full Suite Evaluations (Neural Models at seed_idx=0 / train_seed=101; see Section 3 for 4-Seed Averages)\n")
     order = [
         "Vortex25_2s", "DEM25_2s", "Smooth64_5s", "ZeroShot_100x100_8s",
         "Real-A_2s", "Real-A_4s", "Real-B_2s", "Real-B_4s", "Real-C_2s", "Real-C_4s",
@@ -693,21 +695,25 @@ def run_aggregate_all(args: argparse.Namespace) -> None:
             with open(mp, encoding="utf-8") as f:
                 ms_list.append(json.load(f))
     if ms_list:
-        md.append("## Multi-Seed Stability Across Controllers (4 Independent Seeds)\n")
-        md.append("| Suite | Adaptive-ALNS | MLP-PPO (Mean ± Std) | Static-GNN-PPO (Mean ± Std) | Dynamic-GNN-PPO (Mean ± Std) | Dyn > ALNS Seeds |")
-        md.append("| :--- | :---: | :---: | :---: | :---: | :---: |")
+        md.append("## 3. Multi-Seed Stability Across Controllers (4 Independent Training Seeds {101, 202, 303, 404}; n=20 Vortex25/DEM25, n=15 Real-A/C, n_seeds=1 eval/seed)\n")
+        md.append("| Suite (n) | Adaptive-ALNS | MLP-PPO (Mean ± Std) | Static-GNN-PPO (Mean ± Std) | Dynamic-GNN-Eff (Mean ± Std) | Dynamic-GNN-PPO (Mean ± Std) | Dyn > ALNS Seeds |")
+        md.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: |")
         for sname in ("Vortex25_2s", "DEM25_2s", "Real-A_2s", "Real-C_2s"):
             alns_vals = [m["suites"][sname]["methods"]["Adaptive-ALNS"]["cos_at_budget_mean"] for m in ms_list if sname in m["suites"]]
             if not alns_vals:
                 continue
+            n_ms = ms_list[0]["suites"][sname].get("n_instances", "?")
             alns_m = float(np.mean(alns_vals))
-            mlp_v = [m["suites"][sname]["methods"]["MLP-PPO"]["cos_at_budget_mean"] for m in ms_list]
-            st_v = [m["suites"][sname]["methods"]["Static-GNN-PPO"]["cos_at_budget_mean"] for m in ms_list]
-            dy_v = [m["suites"][sname]["methods"]["Dynamic-GNN-PPO"]["cos_at_budget_mean"] for m in ms_list]
+            mlp_v = [m["suites"][sname]["methods"]["MLP-PPO"]["cos_at_budget_mean"] for m in ms_list if sname in m["suites"]]
+            st_v = [m["suites"][sname]["methods"]["Static-GNN-PPO"]["cos_at_budget_mean"] for m in ms_list if sname in m["suites"]]
+            has_eff = all("Dynamic-GNN-PPO (Eff)" in m["suites"][sname]["methods"] for m in ms_list if sname in m["suites"])
+            eff_v = [m["suites"][sname]["methods"]["Dynamic-GNN-PPO (Eff)"]["cos_at_budget_mean"] for m in ms_list if sname in m["suites"]] if has_eff else []
+            dy_v = [m["suites"][sname]["methods"]["Dynamic-GNN-PPO"]["cos_at_budget_mean"] for m in ms_list if sname in m["suites"]]
             win_cnt = sum(1 for dv, av in zip(dy_v, alns_vals) if dv > av + 1e-6)
+            eff_str = f"{np.mean(eff_v):.5f} ± {np.std(eff_v):.5f}" if eff_v else "—"
             md.append(
-                f"| {sname} | {alns_m:.5f} | {np.mean(mlp_v):.5f} ± {np.std(mlp_v):.5f} "
-                f"| {np.mean(st_v):.5f} ± {np.std(st_v):.5f} "
+                f"| {sname} (n={n_ms}) | {alns_m:.5f} | {np.mean(mlp_v):.5f} ± {np.std(mlp_v):.5f} "
+                f"| {np.mean(st_v):.5f} ± {np.std(st_v):.5f} | {eff_str} "
                 f"| {np.mean(dy_v):.5f} ± {np.std(dy_v):.5f} | {win_cnt}/{len(dy_v)} |"
             )
         md.append("")

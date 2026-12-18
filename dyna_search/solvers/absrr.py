@@ -138,7 +138,7 @@ class WallClockBudget:
         self.best = snap
         self.last_accept_dt = dt
         self.best_is_strictly_within_budget = (self.deadline is None) or (now <= self.deadline)
-        self.cos_at_budget = float(snap.cos)
+        self.cos_at_budget = float(snap.cos) if self.best_is_strictly_within_budget else 0.0
         if self.anytime_log is not None:
             if not self.anytime_log or float(snap.cos) > self.anytime_log[-1][1] + 1e-12:
                 t_log = max(dt, self.anytime_log[-1][0] if self.anytime_log else 0.0)

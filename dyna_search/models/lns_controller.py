@@ -276,9 +276,14 @@ class NeuralLNSController(nn.Module):
     ) -> List[torch.Tensor]:
         dev = device if device is not None else next(self.parameters()).device
         if no_grad:
+            was_training = self.training
             self.eval()
-            with torch.no_grad():
-                return [self._forward_graph_one(f, dev) for f in feats_list]
+            try:
+                with torch.no_grad():
+                    return [self._forward_graph_one(f, dev) for f in feats_list]
+            finally:
+                if was_training:
+                    self.train()
         return [self._forward_graph_one(f, dev) for f in feats_list]
 
     def _build_cand_inputs(
@@ -335,12 +340,17 @@ class NeuralLNSController(nn.Module):
     ) -> float:
         assert H_list is not None
         dev = device if device is not None else next(self.parameters()).device
+        was_training = self.training
         self.eval()
-        with torch.no_grad():
-            cand_in, u_g_t = self._build_cand_inputs(
-                H_list, inst, plan_or_paths, candidates, u_cand, u_global, dev
-            )
-            return float(self.head_core.forward_value(cand_in, u_g_t).item())
+        try:
+            with torch.no_grad():
+                cand_in, u_g_t = self._build_cand_inputs(
+                    H_list, inst, plan_or_paths, candidates, u_cand, u_global, dev
+                )
+                return float(self.head_core.forward_value(cand_in, u_g_t).item())
+        finally:
+            if was_training:
+                self.train()
 
     def num_parameters(self) -> int:
         return sum(p.numel() for p in self.parameters() if p.requires_grad)
@@ -406,10 +416,15 @@ class MLPLNSController(nn.Module):
         device: Optional[torch.device] = None,
     ) -> float:
         dev = device if device is not None else next(self.parameters()).device
+        was_training = self.training
         self.eval()
-        with torch.no_grad():
-            cand_in, u_g_t = self._build_cand_inputs(u_cand, u_mlp, u_global, dev)
-            return float(self.head_core.forward_value(cand_in, u_g_t).item())
+        try:
+            with torch.no_grad():
+                cand_in, u_g_t = self._build_cand_inputs(u_cand, u_mlp, u_global, dev)
+                return float(self.head_core.forward_value(cand_in, u_g_t).item())
+        finally:
+            if was_training:
+                self.train()
 
     def num_parameters(self) -> int:
         return sum(p.numel() for p in self.parameters() if p.requires_grad)

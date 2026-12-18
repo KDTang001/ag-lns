@@ -196,7 +196,8 @@ def test_lns_op2_dual_strip_and_turn_feasibility() -> None:
             assert np.max(np.abs(out_plan.S - ref_S)) < 1e-12
             assert abs(float(out_plan.cos) - evaluate_cos(inst, out_plan.paths, out_plan.efforts)) < 1e-12
             # Confirm original base state was never mutated by candidate evaluation!
-            assert np.array_equal(base.paths, cur.paths) or True
+            assert np.array_equal(base.paths, cur.paths)
+            assert np.allclose(base.S, cur.S, atol=1e-12)
             assert abs(float(cur.cos) - float(base.cos)) < 1e-12
 
 
@@ -565,3 +566,85 @@ def test_lns_ppo_chunk_bootstrapping_and_gradients() -> None:
         val_list, cfg_tr, dev, mode="neural_dynamic", num_episodes=2, eval_every=2, seed=11,
     )
     assert len(logs) >= 1 and "val_advantage" in logs[-1]
+
+
+def test_review_fixes_eff_scale_state_and_cache(monkeypatch) -> None:
+    """RED->GREEN checks for normalized Eff-PPO reward, chunk reuse, training mode, and cache sync."""
+    import time
+
+    import torch
+
+    from dyna_search.env.adjoint import backward_adjoint, forward_belief
+    import dyna_search.models.lns_features as lns_feat
+    from dyna_search.models.lns_controller import MLPLNSController, NeuralLNSController
+    from dyna_search.solvers.absrr import TimeStratifiedPheromone, WallClockBudget
+    from dyna_search.solvers.dyna_lns import solve_dyna_lns
+
+    inst = generate_ma_ospv_instance(
+        grid_h=10, grid_w=10, horizon=14, num_agents=2, heterogeneous=True, effort_budget=2, seed=981
+    )
+    dev = torch.device("cpu")
+    ctrl = NeuralLNSController(hidden_dim=16, num_layers=2).to(dev)
+    mlp = MLPLNSController(hidden_dim=32).to(dev)
+    pher = TimeStratifiedPheromone(inst, num_epochs=4, rho=0.25)
+
+    # 1. preserve self.training state on encode_spatial(no_grad=True) and value_only()
+    plan0 = construct_greedy_initial_plan(inst, polish=True)
+    pher.update(plan0)
+    feats = lns_feat.extract_lns_graph_features(inst, plan0, pher)
+    from dyna_search.solvers.lns_ops import generate_candidate_windows
+
+    cands = generate_candidate_windows(inst, plan0)
+    u_c, u_m, u_g = lns_feat.extract_candidate_vectors(inst, plan0, pher, cands)
+    ctrl.train()
+    H0 = ctrl.encode_spatial(feats, device=dev, no_grad=True)
+    assert ctrl.training is True
+    _ = ctrl.value_only(H0, inst, plan0, cands, u_c, u_m, u_g, device=dev)
+    assert ctrl.training is True
+    mlp.train()
+    _ = mlp.value_only(None, inst, plan0, cands, u_c, u_m, u_g, device=dev)
+    assert mlp.training is True
+
+    # 2. record_initial sets cos_at_budget = 0.0 when already expired at t_start + wall_budget_s
+    clk = [100.0]
+    monkeypatch.setattr(time, "perf_counter", lambda: clk[0])
+    wb = WallClockBudget(wall_budget_s=1.0)
+    clk[0] = 102.0  # simulate init itself exceeding deadline
+    assert wb.record_initial(inst, plan0, check_feas=False) is True
+    assert wb.best_is_strictly_within_budget is False
+    assert wb.cos_at_budget == 0.0
+    monkeypatch.undo()
+
+    # 3. Eff-PPO scaled reward matches normalized COS identity + no double extract across chunks
+    extract_calls = [0]
+    orig_ext = lns_feat.extract_candidate_vectors
+
+    def counted_ext(*args, **kwargs):
+        extract_calls[0] += 1
+        return orig_ext(*args, **kwargs)
+
+    monkeypatch.setattr(lns_feat, "extract_candidate_vectors", counted_ext)
+    best_eff, _, meta_eff = solve_dyna_lns(
+        inst,
+        mode="neural_dynamic",
+        controller=ctrl,
+        device=dev,
+        max_macro_steps=10,
+        rollout_chunk_len=4,
+        record_rollout=True,
+        reward_mode="efficiency",
+        seed=23,
+    )
+    assert extract_calls[0] == 10, f"Expected 10 extractions (no chunk-boundary duplicate), got {extract_calls[0]}"
+    steps = [st for ch in meta_eff["rollout_chunks"] for st in ch["steps"]]
+    recon = sum(st["reward"] * (st["dt"] + 0.01) / 0.04 for st in steps)
+    exp = (float(best_eff.cos) - float(meta_eff["warmstart_cos"])) / max(
+        1.0 - float(meta_eff["warmstart_cos"]), 1e-3
+    )
+    assert abs(recon - exp) < 1e-9
+
+    # 4. Mid-run plan returned caches match forward_belief / backward_adjoint within <1e-12
+    b_ref, _ = forward_belief(inst, best_eff.S)
+    q_ref = backward_adjoint(inst, best_eff.S)
+    assert float(np.max(np.abs(best_eff.b - b_ref))) < 1e-12
+    assert float(np.max(np.abs(best_eff.q - q_ref))) < 1e-12
