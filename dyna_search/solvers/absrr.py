@@ -1935,14 +1935,17 @@ def construct_dp_warmstart_plan(
     else:
         budget.try_accept(inst, init0, check_feas=True, clone=False)
 
+    last_dp_dt = 0.0
     for _sw in range(max_sweeps):
         if eff_dl is not None and time.perf_counter() >= eff_dl:
             break
         improved = False
         for k in range(inst.num_agents):
-            if eff_dl is not None and time.perf_counter() >= eff_dl:
+            now_dp = time.perf_counter()
+            if eff_dl is not None and (now_dp >= eff_dl or (last_dp_dt > 0.0 and now_dp + 0.9 * last_dp_dt > eff_dl)):
                 break
             assert budget.best is not None
+            t_dp0 = now_dp
             cand = dp_single_agent_pass(
                 inst,
                 budget.best,
@@ -1951,6 +1954,7 @@ def construct_dp_warmstart_plan(
                 uniform_effort=uniform_effort,
                 use_adjoint_q=use_adjoint_q,
             )
+            last_dp_dt = max(last_dp_dt, time.perf_counter() - t_dp0)
             if cand is not None:
                 if eff_dl is not None and time.perf_counter() > eff_dl:
                     break

@@ -244,7 +244,7 @@ def solve_dyna_lns(
     wall_budget_s: Optional[float] = None,
     max_macro_steps: Optional[int] = None,
     dp_warmstart_frac: float = 0.15,
-    tol_max: float = 0.004,
+    tol_max: float = 0.0,
     alns_cfg: Optional[ALNSConfig] = None,
     window_len: int = 12,
     enabled_ops: Optional[Tuple[int, ...]] = None,
