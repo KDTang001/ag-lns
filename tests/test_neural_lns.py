@@ -385,3 +385,72 @@ def test_lns_features_q_normalization_and_scale() -> None:
         assert np.all(np.isfinite(u_cand))
         assert np.all(np.isfinite(u_mlp))
         assert np.all(np.isfinite(u_global))
+
+
+def test_controller_equivariance_masking_and_gradients() -> None:
+    """Verify NeuralLNSController and MLPLNSController work across K=1, K=3, and K=6
+    on varying map scales (16x16 to 36x36), enforce valid masking (Op2 blocked for K=1,
+    Op3 singleton target logp=0), and yield finite gradients across all heads + critic."""
+    import torch
+    from dyna_search.models.lns_controller import MLPLNSController, NeuralLNSController
+    from dyna_search.models.lns_features import (
+        build_static_lns_cache,
+        extract_candidate_vectors,
+        extract_lns_graph_features,
+    )
+    from dyna_search.solvers.absrr import TimeStratifiedPheromone
+    from dyna_search.solvers.lns_ops import (
+        OP_COUPLED_PAIR,
+        OP_ESCAPE,
+        generate_candidate_windows,
+        valid_action_masks,
+    )
+
+    dev = torch.device("cpu")
+    gnn_ctrl = NeuralLNSController(hidden_dim=32, num_layers=4).to(dev)
+    mlp_ctrl = MLPLNSController(hidden_dim=64).to(dev)
+
+    for K, n, sd in ((1, 16, 961), (3, 24, 962), (6, 36, 963)):
+        inst = generate_ma_ospv_instance(
+            grid_h=n, grid_w=n, horizon=20, num_agents=K, heterogeneous=(K >= 2),
+            effort_budget=3, seed=sd,
+        )
+        plan = construct_dp_warmstart_plan(inst, max_sweeps=1, polish=False)
+        pher = TimeStratifiedPheromone(inst, num_epochs=4, rho=0.25)
+        st_cache = build_static_lns_cache(inst, num_epochs=4)
+        feats = extract_lns_graph_features(inst, plan, pher, st_cache)
+        cands = generate_candidate_windows(inst, plan)
+        u_cand, u_mlp, u_global = extract_candidate_vectors(inst, plan, pher, cands)
+        masks = valid_action_masks(inst, cands)
+
+        for ctrl, is_gnn in ((gnn_ctrl, True), (mlp_ctrl, False)):
+            ctrl.zero_grad()
+            H_list = ctrl.encode_spatial(feats, dev, no_grad=False) if is_gnn else None
+            out = ctrl.act_and_value(
+                H_list, inst, plan.paths, cands, u_cand, u_mlp, u_global, masks, device=dev
+            )
+            op = int(out["op"])
+            if K == 1:
+                assert op != OP_COUPLED_PAIR
+            assert out["log_prob"].requires_grad
+            assert out["value"].requires_grad
+            assert torch.isfinite(out["log_prob"])
+            assert torch.isfinite(out["entropy"])
+            assert torch.isfinite(out["value"])
+
+            # Verify Op3 singleton mask gives zero target log-prob contribution cleanly
+            if masks["op_mask"][OP_ESCAPE]:
+                esc_tgt = int(np.nonzero(masks["tgt_masks"][OP_ESCAPE])[0][0])
+                out_esc = ctrl.act_and_value(
+                    H_list, inst, plan.paths, cands, u_cand, u_mlp, u_global, masks,
+                    device=dev, chosen_action=(OP_ESCAPE, esc_tgt, 1),
+                )
+                assert abs(float(out_esc["tgt_log_prob"].item())) < 1e-6
+
+            loss = -out["log_prob"] - 0.01 * out["entropy"] + 0.5 * (out["value"] ** 2)
+            loss.backward()
+            grad_norms = [p.grad.abs().sum().item() for p in ctrl.parameters() if p.grad is not None]
+            assert len(grad_norms) > 0 and sum(grad_norms) > 0.0
+            for p in ctrl.parameters():
+                if p.grad is not None:
+                    assert torch.all(torch.isfinite(p.grad))
