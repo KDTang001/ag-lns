@@ -1,12 +1,7 @@
-"""Real NASA SRTM 30m DEM Benchmark Suite Runner for DyNA-Search (Real-A / Real-B / Real-C).
+"""Simulated search on Mapzen Terrain Tiles (Skadi) resampled to a nominal 30 m grid.
 
-Evaluates all methods & mechanistic ablations on genuine 1-arcsecond (~30m) SRTM terrain:
-  - Real-A (Grand Canyon N36W113): Mountain Canyon -> 3D LoS Terrain Occlusion
-  - Real-B (Blue Ridge N35W083):   Rolling Hills & Ridges -> Multi-Agent Coordination
-  - Real-C (Rockies N39W106):      Complex Alpine Mountain -> Heading-Turn & Effort Co-Optimization
-
-Reports COS, Feasibility Rate, Max Turn Angle, Runtime, Occlusion-Aware Gains (vs Blind-Raw &
-Blind-Path+Oracle-Effort + Wasted Scan Effort %), and Multi-Agent Coordination Metrics.
+Compare DEM-based and flat-terrain sensor models at planning time. All plans are
+scored on the DEM. Scenarios share terrain crops and seeds repeat each scenario.
 
 Usage:
   PYTHONPATH=. python -u scripts/run_real_dem_experiments.py --stage eval-worker --group Real-A --gpu 0 --n-seeds 2
@@ -52,6 +47,78 @@ from dyna_search.solvers.dyna_solver import solve_dyna_search, solve_ngasp
 from dyna_search.solvers.feasibility import check_plan_feasibility
 
 
+TERRAIN = "DyNA-Search (Ours)"
+FLAT = "DyNA (Flat-Terrain Planning)"
+UNGUIDED = "Unguided A-BSRR"
+
+
+def terrain_comparison(records: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Pair identical runs, average seeds within a scenario, then scenarios within a crop."""
+    grouped = {}
+    for row in records:
+        key = (row["crop_idx"], row["scenario_idx"], row["seed_idx"])
+        run = grouped.setdefault(key, {})
+        if row["method"] in run:
+            raise ValueError(f"Duplicate method for {key}")
+        run[row["method"]] = row
+
+    if not grouped:
+        raise ValueError("No DEM records")
+    methods = set(next(iter(grouped.values())))
+    if not {TERRAIN, FLAT, UNGUIDED} <= methods:
+        raise ValueError("Missing paired DEM comparison methods")
+    crops = sorted({k[0] for k in grouped})
+    scenarios = sorted({k[1] for k in grouped})
+    seeds = sorted({k[2] for k in grouped})
+    if len(grouped) != len(crops) * len(scenarios) * len(seeds):
+        raise ValueError("Incomplete crop × scenario × seed grid")
+
+    def average(rows):
+        return {m: float(np.mean([r[m] for r in rows])) for m in rows[0]}
+
+    by_crop = {}
+    wins = 0
+    for crop in crops:
+        by_scenario = []
+        for scenario in scenarios:
+            by_seed = []
+            for seed in seeds:
+                key = (crop, scenario, seed)
+                run = grouped[key]
+                if set(run) != methods or len({r["eval_seed"] for r in run.values()}) != 1:
+                    raise ValueError(f"Unmatched methods or evaluation seeds for {key}")
+                flat = run[FLAT]
+                scores = dict(
+                    terrain_cos=run[TERRAIN]["cos"],
+                    flat_cos=flat["cos"],
+                    fixed_path_cos=flat["cos_flat_reallocated"],
+                    unguided_cos=run[UNGUIDED]["cos"],
+                    unsupported_effort_pct=flat["unsupported_effort_pct"],
+                )
+                wins += int(scores["terrain_cos"] > scores["flat_cos"] + 1e-9)
+                by_seed.append(scores)
+            by_scenario.append(average(by_seed))
+        by_crop[str(crop)] = average(by_scenario)
+
+    means = average(list(by_crop.values()))
+    delta = means["terrain_cos"] - means["flat_cos"]
+    return dict(
+        n_crops=len(crops),
+        scenarios_per_crop=len(scenarios),
+        seeds_per_scenario=len(seeds),
+        n_paired_runs=len(grouped),
+        fixed_path_effort_sweeps=3,
+        **means,
+        terrain_minus_flat=delta,
+        relative_gain_pct=100.0 * delta / means["flat_cos"] if means["flat_cos"] else None,
+        terrain_minus_fixed_path=means["terrain_cos"] - means["fixed_path_cos"],
+        terrain_wins_runs=wins,
+        terrain_wins_crops=sum(r["terrain_cos"] > r["flat_cos"] + 1e-9 for r in by_crop.values()),
+        unguided_wins_crops=sum(r["unguided_cos"] > r["terrain_cos"] + 1e-9 for r in by_crop.values()),
+        crop_means=by_crop,
+    )
+
+
 def load_models(ckpt_dir: str, device: torch.device) -> Tuple[DynamicSearchGNN, StaticNGASPNet]:
     dyna_p = os.path.join(ckpt_dir, "dyna_best.pt")
     ng_p = os.path.join(ckpt_dir, "ngasp.pt")
@@ -74,7 +141,7 @@ def compute_stats_summary(
     per_instance_scores: Dict[str, List[float]],
     per_instance_times: Dict[str, List[float]],
     methods: List[str],
-    target_method: str = "DyNA-Search (Ours)",
+    target_method: str = TERRAIN,
     extra: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     n_inst = len(per_instance_scores[methods[0]])
@@ -182,18 +249,20 @@ def evaluate_real_dem_group(
         ("NGASP (TEVC'26)", _std(lambda inst, sd: solve_ngasp(inst, ng_m, device, num_iters=tot_it, num_ants=num_ants, seed=sd)[0])),
         ("Classical FAB-Pointwise", _std(lambda inst, sd: solve_fab_pointwise(inst, max_sweeps=25, seed=sd)[0])),
         ("Classical FAB-DP", _std(lambda inst, sd: solve_fab_dp(inst, max_iters=10, seed=sd)[0])),
-        ("DyNA (Occlusion-Blind)", _blind_dyna),
+        (FLAT, _blind_dyna),
         ("Random-Perturb + FBA", _std(lambda inst, sd: solve_random_perturb_repair(inst, num_iters=tot_it, num_ants=num_ants, window_len=12, repair_sweeps=2, dp_warmstart=True, seed=sd)[0])),
         ("DyNA w/o Water-Filling", _std(lambda inst, sd: solve_dyna_search(inst, dyna_m, device, num_macro_steps=macro_steps, inner_iters=inner_iters, num_ants=num_ants, gamma_neural=1.4, window_len=12, repair_sweeps=2, dp_warmstart=True, uniform_effort=True, seed=sd)[0])),
         ("DyNA w/o Adjoint-q", _std(lambda inst, sd: solve_dyna_search(inst, dyna_m, device, num_macro_steps=macro_steps, inner_iters=inner_iters, num_ants=num_ants, gamma_neural=1.4, window_len=12, repair_sweeps=2, dp_warmstart=True, use_adjoint_q=False, seed=sd)[0])),
-        ("Unguided A-BSRR", _std(lambda inst, sd: solve_perturbative_aco(inst, num_iters=tot_it, num_ants=num_ants, window_len=12, repair_sweeps=2, dp_warmstart=True, seed=sd)[0])),
+        (UNGUIDED, _std(lambda inst, sd: solve_perturbative_aco(inst, num_iters=tot_it, num_ants=num_ants, window_len=12, repair_sweeps=2, dp_warmstart=True, seed=sd)[0])),
         ("Static-Prior DyNA", _std(lambda inst, sd: solve_dyna_search(inst, dyna_m, device, num_macro_steps=macro_steps, inner_iters=inner_iters, num_ants=num_ants, gamma_neural=1.4, window_len=12, repair_sweeps=2, dp_warmstart=True, static_prior_only=True, seed=sd)[0])),
-        ("DyNA-Search (Ours)", _std(lambda inst, sd: solve_dyna_search(inst, dyna_m, device, num_macro_steps=macro_steps, inner_iters=inner_iters, num_ants=num_ants, gamma_neural=1.4, window_len=12, repair_sweeps=2, dp_warmstart=True, static_prior_only=False, seed=sd)[0])),
+        (TERRAIN, _std(lambda inst, sd: solve_dyna_search(inst, dyna_m, device, num_macro_steps=macro_steps, inner_iters=inner_iters, num_ants=num_ants, gamma_neural=1.4, window_len=12, repair_sweeps=2, dp_warmstart=True, static_prior_only=False, seed=sd)[0])),
     ]
     only_set = set(only_methods) if only_methods else None
     runners = [r for r in all_runners if only_set is None or r[0] in only_set]
 
     methods = [r[0] for r in runners]
+    if only_set and only_set.difference(methods):
+        raise ValueError(f"Unknown DEM methods: {sorted(only_set.difference(methods))}")
     per_inst_scores: Dict[str, List[float]] = {m: [] for m in methods}
     per_inst_times: Dict[str, List[float]] = {m: [] for m in methods}
     feas_ok: Dict[str, int] = {m: 0 for m in methods}
@@ -207,7 +276,6 @@ def evaluate_real_dem_group(
     blind_raw_list: List[float] = []
     blind_path_only_list: List[float] = []
     blind_wasted_q_list: List[float] = []
-    dyna_cos_list: List[float] = []
 
     per_instance_records: List[Dict[str, Any]] = []
 
@@ -238,12 +306,10 @@ def evaluate_real_dem_group(
                 sc_l.append(eff_cos)
                 tm_l.append(float(dt))
 
-                if m == "DyNA (Occlusion-Blind)":
+                if m == FLAT:
                     blind_raw_list.append(float(emeta["cos_blind_raw"]))
                     blind_path_only_list.append(float(emeta["cos_blind_path_only"]))
                     blind_wasted_q_list.append(float(emeta["wasted_effort_pct"]))
-                elif m == "DyNA-Search (Ours)":
-                    dyna_cos_list.append(eff_cos)
 
                 per_instance_records.append(
                     dict(
@@ -258,8 +324,8 @@ def evaluate_real_dem_group(
                         center_lon=float(patch_meta["center_lon"]),
                         relief_m=float(patch_meta["relief_m"]),
                         mean_slope_deg=float(patch_meta["mean_slope_deg"]),
-                        type0_occl_pct=float(real_inst.metadata["type0_occl_pct"]),
-                        type1_occl_pct=float(real_inst.metadata["type1_occl_pct"]),
+                        type0_link_reduction_pct=float(real_inst.metadata["type0_link_reduction_pct"]),
+                        type1_link_reduction_pct=float(real_inst.metadata["type1_link_reduction_pct"]),
                         drift_mode=str(scen_meta["drift_mode"]),
                         drift_strength=float(scen_meta["drift_strength"]),
                         seed_idx=int(sd),
@@ -273,19 +339,19 @@ def evaluate_real_dem_group(
                         stalls=int(rep.num_stalls),
                         mean_pair_dist_m=float(coord["mean_pair_dist_m"]),
                         fov_overlap_pct=float(coord["fov_overlap_pct"]),
-                        cos_blind_path_only=float(emeta["cos_blind_path_only"]) if "cos_blind_path_only" in emeta else None,
-                        wasted_effort_pct=float(emeta["wasted_effort_pct"]) if "wasted_effort_pct" in emeta else None,
+                        cos_flat_reallocated=float(emeta["cos_blind_path_only"]) if "cos_blind_path_only" in emeta else None,
+                        unsupported_effort_pct=float(emeta["wasted_effort_pct"]) if "wasted_effort_pct" in emeta else None,
                     )
                 )
 
             per_inst_scores[m].append(float(np.mean(sc_l)))
             per_inst_times[m].append(float(np.mean(tm_l)))
 
-        br_s = per_inst_scores["DyNA (Occlusion-Blind)"][-1] if "DyNA (Occlusion-Blind)" in per_inst_scores else float("nan")
-        dy_s = per_inst_scores["DyNA-Search (Ours)"][-1] if "DyNA-Search (Ours)" in per_inst_scores else float("nan")
+        br_s = per_inst_scores[FLAT][-1] if FLAT in per_inst_scores else float("nan")
+        dy_s = per_inst_scores[TERRAIN][-1] if TERRAIN in per_inst_scores else float("nan")
         print(
             f"[{group}] inst {idx + 1}/{len(pairs)} ({patch_meta['patch_id']}, {scen_meta['drift_mode']}) done | "
-            f"BlindRaw={br_s:.4f} DyNA={dy_s:.4f}",
+            f"FlatPlan={br_s:.4f} DyNA={dy_s:.4f}",
             flush=True,
         )
 
@@ -301,20 +367,20 @@ def evaluate_real_dem_group(
             mean_pair_dist_m=float(np.mean(pair_dist_by_m[m])),
             fov_overlap_pct=float(np.mean(fov_ovl_by_m[m])),
         )
-        if m == "DyNA (Occlusion-Blind)":
-            rec["cos_blind_raw_mean"] = float(np.mean(blind_raw_list))
-            rec["cos_blind_path_only_mean"] = float(np.mean(blind_path_only_list))
-            rec["wasted_effort_pct_mean"] = float(np.mean(blind_wasted_q_list))
+        if m == FLAT:
+            rec["cos_flat_mean"] = float(np.mean(blind_raw_list))
+            rec["cos_flat_reallocated_mean"] = float(np.mean(blind_path_only_list))
+            rec["unsupported_effort_pct_mean"] = float(np.mean(blind_wasted_q_list))
         extra[m] = rec
 
-    if "DyNA-Search (Ours)" in per_inst_scores and len(methods) >= 2:
+    if TERRAIN in per_inst_scores and len(methods) >= 2:
         summary = compute_stats_summary(
-            per_inst_scores, per_inst_times, methods, target_method="DyNA-Search (Ours)", extra=extra
+            per_inst_scores, per_inst_times, methods, target_method=TERRAIN, extra=extra
         )
     else:
         summary = dict(
             n_instances=len(pairs),
-            target_method="DyNA-Search (Ours)",
+            target_method=TERRAIN,
             friedman_chi2=float("nan"),
             friedman_p=float("nan"),
             methods={
@@ -332,11 +398,6 @@ def evaluate_real_dem_group(
             per_instance_scores=per_inst_scores,
         )
 
-    # Terrain & occlusion summary metrics
-    dy_arr = np.asarray(dyna_cos_list, dtype=np.float64) if dyna_cos_list else np.zeros(1)
-    br_arr = np.asarray(blind_raw_list, dtype=np.float64) if blind_raw_list else np.zeros(1)
-    bp_arr = np.asarray(blind_path_only_list, dtype=np.float64) if blind_path_only_list else np.zeros(1)
-    wq_arr = np.asarray(blind_wasted_q_list, dtype=np.float64) if blind_wasted_q_list else np.zeros(1)
     summary.update(
         group=group,
         suite_name=suite_name,
@@ -347,28 +408,14 @@ def evaluate_real_dem_group(
         max_turn_deg_limit=cfg["max_turn_deg"],
         relief_min_m=float(min(p[0].metadata["patch"]["relief_m"] for p in pairs)),
         relief_max_m=float(max(p[0].metadata["patch"]["relief_m"] for p in pairs)),
-        mean_type0_occl_pct=float(np.mean([p[0].metadata["type0_occl_pct"] for p in pairs])),
-        mean_type1_occl_pct=float(np.mean([p[0].metadata["type1_occl_pct"] for p in pairs])),
-        occlusion_analysis=dict(
-            dyna_mean_cos=float(dy_arr.mean()),
-            blind_raw_mean_cos=float(br_arr.mean()),
-            blind_path_only_mean_cos=float(bp_arr.mean()),
-            total_occl_aware_gain=float((dy_arr - br_arr).mean()),
-            total_occl_aware_rel_pct=float(100.0 * (dy_arr.mean() / max(br_arr.mean(), 1e-12) - 1.0)),
-            path_only_occl_gain=float((dy_arr - bp_arr).mean()),
-            path_only_occl_rel_pct=float(100.0 * (dy_arr.mean() / max(bp_arr.mean(), 1e-12) - 1.0)),
-            blind_wasted_effort_pct=float(wq_arr.mean()),
-            dyna_beats_blind_runs=f"{int(np.sum(dy_arr > br_arr + 1e-9))}/{len(dy_arr)}",
-        ),
+        mean_type0_link_reduction_pct=float(np.mean([p[0].metadata["type0_link_reduction_pct"] for p in pairs])),
+        mean_type1_link_reduction_pct=float(np.mean([p[0].metadata["type1_link_reduction_pct"] for p in pairs])),
         method_order=[r[0] for r in all_runners],
         per_instance_records=per_instance_records,
     )
-    print(
-        f"[{suite_name}] Friedman chi2={summary['friedman_chi2']:.2f}, p={summary['friedman_p']:.2e} | "
-        f"OcclGain={summary['occlusion_analysis']['total_occl_aware_gain']:+.5f} "
-        f"({summary['occlusion_analysis']['total_occl_aware_rel_pct']:+.2f}%, wasted_Q={summary['occlusion_analysis']['blind_wasted_effort_pct']:.1f}%)",
-        flush=True,
-    )
+    if only_methods is None:
+        summary["terrain_analysis"] = terrain_comparison(per_instance_records)
+    print(f"[{suite_name}] {len(pairs)} crop–scenario pairs, {n_seeds} solver seeds", flush=True)
     return summary
 
 
@@ -393,7 +440,6 @@ def _merge_patched_real_dem_suite(existing: Dict[str, Any], patched: Dict[str, A
     blind_raw_list: List[float] = []
     blind_path_only_list: List[float] = []
     blind_wasted_q_list: List[float] = []
-    dyna_cos_list: List[float] = []
 
     for m in method_order:
         inst_map = by_m_inst[m]
@@ -413,37 +459,22 @@ def _merge_patched_real_dem_suite(existing: Dict[str, Any], patched: Dict[str, A
             mean_pair_dist_m=float(np.mean([r["mean_pair_dist_m"] for r in m_recs])),
             fov_overlap_pct=float(np.mean([r["fov_overlap_pct"] for r in m_recs])),
         )
-        if m == "DyNA (Occlusion-Blind)":
+        if m == FLAT:
             blind_raw_list = [float(r["cos"]) for r in m_recs]
-            blind_path_only_list = [float(r["cos_blind_path_only"]) for r in m_recs]
-            blind_wasted_q_list = [float(r["wasted_effort_pct"]) for r in m_recs]
-            rec["cos_blind_raw_mean"] = float(np.mean(blind_raw_list))
-            rec["cos_blind_path_only_mean"] = float(np.mean(blind_path_only_list))
-            rec["wasted_effort_pct_mean"] = float(np.mean(blind_wasted_q_list))
-        elif m == "DyNA-Search (Ours)":
-            dyna_cos_list = [float(r["cos"]) for r in m_recs]
+            blind_path_only_list = [float(r["cos_flat_reallocated"]) for r in m_recs]
+            blind_wasted_q_list = [float(r["unsupported_effort_pct"]) for r in m_recs]
+            rec["cos_flat_mean"] = float(np.mean(blind_raw_list))
+            rec["cos_flat_reallocated_mean"] = float(np.mean(blind_path_only_list))
+            rec["unsupported_effort_pct_mean"] = float(np.mean(blind_wasted_q_list))
         extra[m] = rec
 
     merged = compute_stats_summary(
-        per_inst_scores, per_inst_times, method_order, target_method="DyNA-Search (Ours)", extra=extra
+        per_inst_scores, per_inst_times, method_order, target_method=TERRAIN, extra=extra
     )
-    dy_arr = np.asarray(dyna_cos_list, dtype=np.float64)
-    br_arr = np.asarray(blind_raw_list, dtype=np.float64)
-    bp_arr = np.asarray(blind_path_only_list, dtype=np.float64)
-    wq_arr = np.asarray(blind_wasted_q_list, dtype=np.float64)
-    for k in ("group", "suite_name", "terrain_type", "purpose", "K", "T", "max_turn_deg_limit", "relief_min_m", "relief_max_m", "mean_type0_occl_pct", "mean_type1_occl_pct"):
+    for k in ("group", "suite_name", "terrain_type", "purpose", "K", "T", "max_turn_deg_limit", "relief_min_m", "relief_max_m", "mean_type0_link_reduction_pct", "mean_type1_link_reduction_pct"):
         merged[k] = existing[k]
-    merged["occlusion_analysis"] = dict(
-        dyna_mean_cos=float(dy_arr.mean()),
-        blind_raw_mean_cos=float(br_arr.mean()),
-        blind_path_only_mean_cos=float(bp_arr.mean()),
-        total_occl_aware_gain=float((dy_arr - br_arr).mean()),
-        total_occl_aware_rel_pct=float(100.0 * (dy_arr.mean() / max(br_arr.mean(), 1e-12) - 1.0)),
-        path_only_occl_gain=float((dy_arr - bp_arr).mean()),
-        path_only_occl_rel_pct=float(100.0 * (dy_arr.mean() / max(bp_arr.mean(), 1e-12) - 1.0)),
-        blind_wasted_effort_pct=float(wq_arr.mean()),
-        dyna_beats_blind_runs=f"{int(np.sum(dy_arr > br_arr + 1e-9))}/{len(dy_arr)}",
-    )
+    merged["terrain_analysis"] = terrain_comparison(all_recs)
+    merged["method_order"] = method_order
     merged["per_instance_records"] = all_recs
     return merged
 
@@ -478,11 +509,19 @@ def run_aggregate(args) -> None:
     all_rows: List[Dict[str, Any]] = []
     for group in ("Real-A", "Real-B", "Real-C"):
         wpath = os.path.join(args.out_dir, f"real_dem_worker_{group}.json")
-        if os.path.exists(wpath):
-            with open(wpath, encoding="utf-8") as f:
-                sdata = json.load(f)
-            merged[group] = sdata
-            all_rows.extend(sdata.get("per_instance_records", []))
+        with open(wpath, encoding="utf-8") as f:
+            sdata = json.load(f)
+        records = sdata["per_instance_records"]
+        analysis = terrain_comparison(records)
+        if (sdata["group"] != group or analysis["n_crops"] != len(manifest["groups"][group]["patches"])
+                or analysis["scenarios_per_crop"] != len(REAL_DEM_GROUP_CONFIGS[group]["scenarios"])
+                or sdata["n_instances"] != analysis["n_crops"] * analysis["scenarios_per_crop"]
+                or any(r["group"] != group for r in records)
+                or {r["method"] for r in records} != set(sdata["methods"])):
+            raise ValueError(f"Incomplete or mismatched DEM group {group}")
+        sdata["terrain_analysis"] = analysis
+        merged[group] = sdata
+        all_rows.extend(sdata.get("per_instance_records", []))
 
     summary_path = os.path.join(args.out_dir, "real_dem_summary.json")
     with open(summary_path, "w", encoding="utf-8") as f:
@@ -496,43 +535,93 @@ def run_aggregate(args) -> None:
             writer.writerows(all_rows)
 
     lines: List[str] = [
-        "# Real-World NASA SRTM 30m DEM Verification (`Real-A`, `Real-B`, `Real-C`)\n",
-        "> **Terrain Provenance & Simulation Boundary Note**: Elevation heightfields $z_T(r)$ are genuine NASA/USGS SRTMGL1 v003 (~30m) measurements (Grand Canyon `N36W113`, Blue Ridge `N35W083`, Colorado Rockies `N39W106`) resampled to isotropic `30.0m` metric grids with `0` voids, governing true 3D ray-cast LoS terrain self-occlusion and terrain downhill slope gradients. Target existence priors $\\mathrm{POC}_0$, Markov drift transitions $M$, UAV kinematic heading limits, and Poisson-exponential conical FoV detection $W(s,r)$ remain simulated (without Gazebo or physical UAV hardware).\n",
-        "## 1. Real SRTM Terrain Patches & Occlusion Summary\n",
-        "| Group | Region (SRTM Tile) | Terrain Type | Validation Purpose | Crops | Relief Range (m) | Mean LoS Occl (Scout / Fine) | UAV Turn Cap |",
-        "| :--- | :--- | :--- | :--- | :---: | :---: | :---: | :---: |",
+        "# Simulated search on Mapzen elevation data",
+        "",
+        "The [manifest](../../dyna_search/data/real_dem_manifest.json) identifies the AWS Skadi tiles, "
+        "compressed-file hashes and crop coordinates. [Mapzen](https://github.com/tilezen/joerd/blob/master/docs/data-sources.md) "
+        "combines elevation sources. Individual crop lineage is unverified. The 40 × 40 grids use nominal 30 m spacing. "
+        "Target motion, sensing and aircraft motion are simulated.",
+        "",
+        "## Terrain and sampling",
+        "",
+        "Link reduction is the mean of 100 × (1 − DEM link count / flat link count) for positive-weight sensor links. "
+        "Changes in the sensing footprint can add or remove links, so this net change cannot measure ray blockage alone.",
+        "",
+        "| Group | Region (tile) | Crops × scenarios × seeds | Relief (m) | Link reduction (Scout / Fine) | Turn limit |",
+        "| :--- | :--- | :---: | :---: | :---: | :---: |",
     ]
     for group, sdata in merged.items():
-        reg = manifest["groups"][group]["region"]
-        tid = manifest["groups"][group]["tile_id"]
+        tile = manifest["groups"][group]
+        t = sdata["terrain_analysis"]
         lines.append(
-            f"| **{group}** | {reg} (`{tid}`) | {sdata['terrain_type']} | {sdata['purpose']} | "
-            f"5 crops x 3 scenarios (`n={sdata['n_instances']}`) | {sdata['relief_min_m']:.1f}–{sdata['relief_max_m']:.1f} | "
-            f"{sdata['mean_type0_occl_pct']:.1f}% / {sdata['mean_type1_occl_pct']:.1f}% | {sdata['max_turn_deg_limit']:.0f}° |"
+            f"| **{group}** | {tile['region']} (`{tile['tile_id']}`) | "
+            f"{t['n_crops']} × {t['scenarios_per_crop']} × {t['seeds_per_scenario']} | "
+            f"{sdata['relief_min_m']:.1f}–{sdata['relief_max_m']:.1f} | "
+            f"{sdata['mean_type0_link_reduction_pct']:.1f}% / {sdata['mean_type1_link_reduction_pct']:.1f}% | "
+            f"{sdata['max_turn_deg_limit']:.0f}° |"
         )
 
-    lines.append("\n## 2. Occlusion-Aware Gains (Same DyNA-Search Solver Planned With vs Without 3D Terrain LoS)\n")
-    lines.append("| Group | Blind Raw COS | Blind Wasted Q (%) | Blind Path + Oracle Effort COS | Occl-Aware DyNA COS | Total Occl Gain | Path-Level Occl Gain | DyNA > Blind |")
-    lines.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
+    lines.extend([
+        "",
+        "## Paired comparison of planning models",
+        "",
+        "Both DyNA variants share the target prior, terrain-dependent drift, starts, motion constraints and solver seeds. "
+        "Only the flat variant plans with zero elevations. All plans are scored on the DEM. "
+        "The contrast combines line-of-sight blockage, field of view, slant range and angle-dependent detection weights.",
+        "",
+        "Flat COS discards effort on links absent from the DEM sensor table (unsupported effort). "
+        "Fixed-path COS uses three effort reallocation sweeps on the same flat-planned paths. "
+        "This diagnostic provides no optimality guarantee. The remaining difference cannot isolate a path-only effect. "
+        "Flat runtime includes rescoring and reallocation. This comparison uses no common time limit.",
+        "",
+        "| Group | Flat COS | Unsupported effort | Fixed-path COS | DEM COS | DEM − flat (relative to flat) | DEM − fixed-path |",
+        "| :--- | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ])
     for group, sdata in merged.items():
-        oa = sdata["occlusion_analysis"]
+        t = sdata["terrain_analysis"]
+        rel = t["relative_gain_pct"]
+        pct = f" ({rel:+.2f}%)" if rel is not None else ""
         lines.append(
-            f"| **{group}** | {oa['blind_raw_mean_cos']:.5f} | {oa['blind_wasted_effort_pct']:.1f}% | "
-            f"{oa['blind_path_only_mean_cos']:.5f} | **{oa['dyna_mean_cos']:.5f}** | "
-            f"{oa['total_occl_aware_gain']:+.5f} ({oa['total_occl_aware_rel_pct']:+.2f}%) | "
-            f"{oa['path_only_occl_gain']:+.5f} ({oa['path_only_occl_rel_pct']:+.2f}%) | {oa['dyna_beats_blind_runs']} |"
+            f"| **{group}** | {t['flat_cos']:.5f} | {t['unsupported_effort_pct']:.1f}% | "
+            f"{t['fixed_path_cos']:.5f} | {t['terrain_cos']:.5f} | {t['terrain_minus_flat']:+.5f}{pct} | "
+            f"{t['terrain_minus_fixed_path']:+.5f} |"
         )
 
+    lines.extend([
+        "",
+        "Crop means average solver seeds within each scenario, then scenarios within each crop. "
+        "Counts are descriptive. The crops in each region share one source tile.",
+        "",
+        "| Group | DEM DyNA > flat DyNA (runs) | DEM DyNA > flat DyNA (crops) | Unguided A-BSRR > DEM DyNA (crops) |",
+        "| :--- | ---: | ---: | ---: |",
+    ])
+    for group, sdata in merged.items():
+        t = sdata["terrain_analysis"]
+        lines.append(
+            f"| **{group}** | {t['terrain_wins_runs']}/{t['n_paired_runs']} | "
+            f"{t['terrain_wins_crops']}/{t['n_crops']} | {t['unguided_wins_crops']}/{t['n_crops']} |"
+        )
+
+    lines.extend([
+        "",
+        "## Exploratory comparisons by crop and scenario",
+        "",
+        "COS means and population SDs (ddof = 0), Friedman ranks and tests, and W/T/L use one seed-averaged score "
+        "per crop–scenario pair. Feasibility counts individual runs. W/T/L is from DyNA-Search’s perspective "
+        "(tie tolerance 1e-9). One-sided paired Wilcoxon signed-rank tests favoring higher DyNA COS use Holm "
+        "adjustment across the other methods within each group. Scenarios sharing a crop may be correlated. "
+        "These exploratory p-values do not establish significance across independent terrain samples.",
+    ])
     for group, sdata in merged.items():
         lines.append(
-            f"\n## {group}: {sdata['suite_name']} (`n={sdata['n_instances']}`, $K={sdata['K']}$, $T={sdata['T']}$, "
+            f"\n## {group}: {sdata['suite_name']} ({sdata['n_instances']} crop–scenario pairs, $K={sdata['K']}$, $T={sdata['T']}$, "
             f"Turn $\\le {sdata['max_turn_deg_limit']:.0f}^\\circ$, Friedman $\\chi^2={sdata['friedman_chi2']:.2f}$, $p={sdata['friedman_p']:.2e}$)\n"
         )
         lines.append("| Method | Mean COS ± Std | Max Turn (°) | Feas Rate | Pair Dist (m) | FoV Ovl (%) | Time (s) | Rank | W/T/L | Holm-p |")
         lines.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
         for m, r in sdata["methods"].items():
             wtl = f"{r['wins']}/{r['ties']}/{r['losses']}" if r["wins"] is not None else "—"
-            hp = f"{r['holm_wilcoxon_p']:.4f}" if r["holm_wilcoxon_p"] is not None else "—"
+            hp = f"{r['holm_wilcoxon_p']:.4g}" if r["holm_wilcoxon_p"] is not None else "—"
             lines.append(
                 f"| {m} | {r['cos_mean']:.5f} ± {r['cos_std']:.5f} | {r['max_turn_deg']:.2f}° | "
                 f"{r['feasible_rate_pct']:.1f}% ({r['feasible_runs']}/{r['total_runs']}) | "
@@ -556,9 +645,9 @@ def run_visuals(args) -> None:
     os.makedirs(vis_dir, exist_ok=True)
 
     for group, fname, title in [
-        ("Real-A", "real_a_grand_canyon_N36W113", "Real-A: Grand Canyon (30m SRTM) — 3D LoS Occlusion (Turn <= 60 deg)"),
-        ("Real-B", "real_b_blue_ridge_N35W083", "Real-B: Blue Ridge Hills (30m SRTM) — Multi-Agent Coordination (Turn <= 60 deg)"),
-        ("Real-C", "real_c_rockies_N39W106", "Real-C: Colorado Rockies (30m SRTM) — Turn <= 55 deg & Resource Co-Opt"),
+        ("Real-A", "real_a_grand_canyon_N36W113", "Real-A  |  Grand Canyon  |  Mapzen DEM, 30 m grid  |  Simulated search, seed 101"),
+        ("Real-B", "real_b_blue_ridge_N35W083", "Real-B  |  Blue Ridge  |  Mapzen DEM, 30 m grid  |  Simulated search, seed 101"),
+        ("Real-C", "real_c_rockies_N39W106", "Real-C  |  Colorado Rockies  |  Mapzen DEM, 30 m grid  |  Simulated search, seed 101"),
     ]:
         real_inst, _ = generate_real_dem_pair(group, crop_idx=0, scenario_idx=0)
         p_ng, _ = solve_ngasp(real_inst, ng_m, device, num_iters=24, num_ants=6, seed=101)
@@ -566,7 +655,7 @@ def run_visuals(args) -> None:
         p_dy, _, _ = solve_dyna_search(real_inst, dyna_m, device, num_macro_steps=6, inner_iters=4, num_ants=6, seed=101)
         render_threeway_smooth_gif(
             real_inst,
-            [("NGASP (TEVC'26)", p_ng, "#A78BFA"), ("CMV (ESWA'26)", p_cm, "#F59E0B"), ("DyNA-Search (Ours)", p_dy, "#00E5FF")],
+            [("NGASP (TEVC'26)", p_ng, "#A78BFA"), ("CMV (ESWA'26)", p_cm, "#F59E0B"), (TERRAIN, p_dy, "#00E5FF")],
             title,
             os.path.join(vis_dir, f"{fname}.gif"),
             os.path.join(vis_dir, f"{fname}_final.png"),

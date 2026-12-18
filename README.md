@@ -5,7 +5,7 @@ Implementation of the C1 research framework targeting **IEEE TEVC / ESWA / IEEE 
 ## Key Components
 
 - **$O(N)$ Sparse Environment, 2.5D DEM Occlusion & Kinematic Heading Continuity** (`dyna_search/env/instance.py`, `dyna_search/env/generators.py`, `dyna_search/env/real_dem.py`):
-  CSR local Markov drift stencils ($\text{nnz}(M) \le 9N$) and sparse accessibility/visibility tables supporting 2D drifting target search, 2.5D uneven-terrain DEM 3D ray-cast LoS occlusion, real NASA/USGS SRTMGL1 (~30 m) elevation patches (`dyna_search/data/`), and optional per-step heading turn bounds (`max_turn_deg`).
+  CSR local Markov drift stencils ($\text{nnz}(M) \le 9N$) and sparse accessibility/visibility tables supporting 2D drifting target search, 2.5D uneven-terrain DEM 3D ray-cast LoS occlusion, Mapzen Skadi elevation patches on a nominal 30 m grid (`dyna_search/data/`), and optional per-step heading turn bounds (`max_turn_deg`).
 - **Exact Forward–Backward Adjoint Engine** (`dyna_search/env/adjoint.py`):
   - **Theorem 1**: Exact global horizon-$T$ single-step sensitivity $\Delta\text{COS}$ in $O(|V_k|)$.
   - **Corollary 1**: Horizon-$T$ optimal Adjoint-Weighted Water-Filling for discrete ($e \in \mathbb{Z}_{\ge 0}$) and continuous ($e \ge 0$) scan effort allocation.
@@ -23,18 +23,18 @@ Implementation of the C1 research framework targeting **IEEE TEVC / ESWA / IEEE 
 ```text
 dyna_search/
 ├── dyna_search/                 # Core Python package
-│   ├── data/                    # NASA/USGS SRTMGL1 (~30 m) 40x40 patches (.npz & manifest JSON)
+│   ├── data/                    # Mapzen Skadi (nominal 30 m) 40x40 patches (.npz & manifest JSON)
 │   ├── env/                     # SparseSearchInstance, generators, real_dem, exact adjoints
 │   ├── models/                  # Spatiotemporal features & SparseEdgeGatedGNN
 │   ├── solvers/                 # A-BSRR, Numba DP/FBA kernels, DyNA/NGASP, FAB baselines, HiGHS MILP
 │   └── training/                # Stabilized Semi-MDP Clipped PPO & NGASP REINFORCE
 ├── scripts/
-│   ├── build_real_dem_patches.py# Resample void-free SRTM .hgt.gz tiles into 30 m isotropic 40x40 patches
+│   ├── build_real_dem_patches.py# Resample Skadi HGT tiles to nominal 30 m grids
 │   ├── run_v4_journal.py        # Canonical multi-GPU MILP, Suite 1-5B & 8-variant ablation runner
 │   ├── run_p1_experiments.py    # P1 critical suites (Equal Wall-Clock, Classical FAB, Random-Perturb, 4-Seed, Unseen OOD)
-│   ├── run_real_dem_experiments.py # Real-DEM (Real-A/B/C) zero-shot eval, occlusion counterfactuals & visuals
+│   ├── run_real_dem_experiments.py # Real-DEM (Real-A/B/C) zero-shot eval, flat-terrain comparisons & visuals
 │   └── render_trajectory_gifs.py# Smooth Catmull-Rom 64x64 / 100x100 3-way GIF/PNG renderer
-├── tests/                       # 41 unit tests (adjoint theorems, MILP, Numba DP/FBA parity, PPO, ablations, feasibility, strict wall-clock, Real-DEM)
+├── tests/                       # Unit tests (adjoint theorems, MILP, Numba DP/FBA parity, PPO, ablations, feasibility, strict wall-clock, Real-DEM)
 └── runs/
     ├── final_journal/           # Main experiments and ablations
     │   ├── dyna_best.pt         # Seed-0 best DP-warmstarted GNN checkpoint
@@ -50,18 +50,31 @@ dyna_search/
     │   ├── wallclock_per_instance.csv # Full per-instance strict-budget & anytime CSV (1,012 runs)
     │   ├── p1_summary.json      # Merged P1 training & evaluation statistics
     │   └── p1_tables.md         # Complete P1 markdown comparison tables & anytime curves
-    └── real_dem/                # Real NASA/USGS SRTM DEM experiments (Real-A Canyon, Real-B Hills, Real-C Alpine)
+    └── real_dem/                # Mapzen DEM experiments (Real-A Canyon, Real-B Hills, Real-C Alpine)
         ├── real_dem_worker_Real-{A,B,C}.json # Per-group evaluation & counterfactual records
         ├── real_dem_per_instance.csv # Full per-instance CSV (1,350 runs)
-        ├── real_dem_summary.json# Merged Real-DEM metrics, occlusion gains & coordination statistics
+        ├── real_dem_summary.json# Merged Real-DEM metrics, terrain comparisons & coordination statistics
         ├── real_dem_tables.md   # Complete Real-DEM markdown comparison & counterfactual tables
         └── visuals/             # Final-frame Real-DEM PNGs for illustration
 ```
 
-## Real-DEM Provenance & Simulation Boundary
+## Real-DEM data and interpretation
 
-- `Real-A` (`N36W113`, Grand Canyon, AZ), `Real-B` (`N35W083`, Blue Ridge, NC), and `Real-C` (`N39W106`, Colorado Rockies, CO) use genuine NASA/USGS **SRTMGL1 v003** (~30 m) elevation measurements resampled to isotropic $30.0\,\text{m}$ $40 \times 40$ metric grids (0 voids) inside [dyna_search/data/](dyna_search/data/real_dem_manifest.json).
-- Target prior probability distributions ($\mathrm{POC}_0$), Markov target drift matrices ($M$), UAV heading-turn kinematics (`max_turn_deg`), and Poisson-exponential conical field-of-view detection ($W(s, r)$) remain simulated in this benchmark (no Gazebo simulator or physical UAV hardware is coupled).
+The [manifest](dyna_search/data/real_dem_manifest.json) records the AWS URLs, SHA-256 digests of the compressed tiles, crop windows and coordinates. The tiles are [Mapzen Terrain Tiles, Skadi HGT](https://github.com/tilezen/joerd/blob/master/docs/use-service.md#skadi) from `elevation-tiles-prod/skadi`. Mapzen combines [multiple elevation sources](https://github.com/tilezen/joerd/blob/master/docs/data-sources.md). The specific upstream product for each crop is unverified. Mapzen credits the U.S. Geological Survey for the 3DEP (formerly NED), GMTED2010 and SRTM inputs. See [Mapzen’s attribution guidance](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) when reusing the data or maps.
+
+Grand Canyon (N36W113), Blue Ridge (N35W083) and the Colorado Rockies (N39W106) contribute five fixed crops each. Bilinear resampling uses the tile midpoint latitude to approximate 30 m grid spacing on a 40 × 40 grid. The legacy name `real_dem_srtm_patches.npz` is retained for compatibility. To rebuild separately from the source tiles, run `python -m scripts.build_real_dem_patches --out-dir ../dyna_dem_check` and compare the manifest hashes and decompressed arrays. Evaluation uses the bundled arrays offline.
+
+### What the comparison measures
+
+Target priors, drift, aircraft motion and sensing are simulated. DyNA with flat-terrain planning uses zero elevations for planning but retains the same prior, terrain-dependent motion model, starting positions and turn limits. Both plans are scored with the DEM. Terrain changes ray visibility, field of view, slant range and detection weights together. Isolating ray occlusion would require a separate experiment that switches off only ray blocking while keeping the DEM geometry.
+
+The [paired results](runs/real_dem/real_dem_tables.md) report net changes in positive-weight link counts and the share of flat-planned effort unsupported on the DEM. The fixed-path diagnostic reallocates effort for three sweeps. It supplies neither an optimal allocation nor a causal estimate of the effect of changing paths. Flat-plan timings include rescoring and reallocation. Use the P1 wall-clock tables for time-limited comparisons.
+
+### How to report the results
+
+The archived evaluation has **15 terrain crops** from three tiles, 45 crop–scenario pairs and 90 runs per method (two solver seeds per pair). The 1,350 CSV rows cover 15 methods. The [summary](runs/real_dem/real_dem_summary.json) stores crop means in `terrain_analysis.crop_means`, averaging seeds first and scenarios second. DEM-based DyNA exceeded flat-planned DyNA on 14 of 15 crop means (74 of 90 paired runs). Unguided A-BSRR exceeded DEM-based DyNA on 14 of 15 crop means. These observations support the usefulness of modeling terrain in this comparison. They do not establish a general advantage for neural guidance.
+
+Within each group, the detailed method tables use 15 seed-averaged crop–scenario pairs. Holm adjustment covers the 14 one-sided comparisons against DyNA in that group. Shared crops limit independence, so treat the Friedman and Wilcoxon results as exploratory. The three PNGs illustrate crop 0 and scenario 0 with solver seed 101, outside the evaluation runs.
 
 ## Reproduce the paper tables
 
@@ -108,4 +121,4 @@ for seed in 0 1 2 3; do
 done
 ```
 
-The tracked snapshot omits stdout logs, last-epoch `dyna_final.pt` files and presentation GIFs. Earlier copies remain available at commit `afe5d2e`. To regenerate the synthetic animations, run `python -m scripts.render_trajectory_gifs`; to regenerate the Real-DEM animations and final frames, run `python -m scripts.run_real_dem_experiments --stage visuals`. Each command also rewrites its corresponding PNGs. The 100×100 synthetic animation illustrates six agents, while Suite 3B evaluates eight.
+The tracked snapshot omits stdout logs, last-epoch `dyna_final.pt` files and presentation GIFs. Older synthetic and P1 outputs remain available at commit `afe5d2e`. To regenerate the synthetic animations, run `python -m scripts.render_trajectory_gifs`; to regenerate the Real-DEM animations and final frames, run `python -m scripts.run_real_dem_experiments --stage visuals --out-dir runs/real_dem --ckpt-dir runs/final_journal`. Each command also rewrites its corresponding PNGs. The 100×100 synthetic animation illustrates six agents, while Suite 3B evaluates eight.

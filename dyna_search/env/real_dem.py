@@ -1,17 +1,8 @@
-"""Real NASA/USGS SRTM 30m DEM terrain benchmark suite & 3D LoS counterfactual evaluators.
+"""Simulated search on Mapzen Terrain Tiles (Skadi) on a nominal 30 m grid.
 
-Provides:
-  - Packaged real SRTMGL1 v003 (~30m) terrain patches for:
-      * Real-A: Mountain Canyon (Grand Canyon N36W113) -> 3D LoS occlusion
-      * Real-B: Rolling Hills & Ridges (Blue Ridge N35W083) -> Multi-agent coordination
-      * Real-C: Complex Alpine Mountain (Colorado Rockies N39W106) -> Heading-turn & effort co-opt
-  - Exact paired counterfactual evaluation (`evaluate_plan_under_true_los`) separating
-    wasted scan effort from trajectory sub-optimality under occlusion.
-  - Fleet spatial dispersion & FoV non-overlap coordination metrics (`compute_fleet_coordination_metrics`).
-
-Simulation boundary note: terrain heightfields z_T(r) are genuine NASA SRTMGL1 measurements,
-while target priors POC_0, Markov drift M, UAV kinematics, and the Poisson conical sensor
-model W(s, r) remain simulated.
+The DEM and flat planning models share terrain-dependent target motion. Their
+sensor maps differ in line of sight, field of view, range and detection weights.
+All trajectories, priors, target dynamics and sensing outcomes are simulated.
 """
 from __future__ import annotations
 
@@ -44,7 +35,7 @@ REAL_DEM_GROUP_CONFIGS: Dict[str, Dict[str, Any]] = {
     "Real-A": {
         "suite_name": "Real-A_Canyon_GrandCanyon",
         "terrain_type": "Mountain Canyon",
-        "purpose": "3D LoS Terrain Occlusion",
+        "purpose": "Terrain-aware sensing",
         "seed_base": 7100,
         "K": 3,
         "T": 28,
@@ -106,7 +97,7 @@ REAL_DEM_GROUP_CONFIGS: Dict[str, Dict[str, Any]] = {
 
 @lru_cache(maxsize=1)
 def load_real_dem_manifest() -> Dict[str, Any]:
-    """Load real SRTM DEM provenance manifest."""
+    """Load Mapzen tile provenance and crop metadata."""
     with open(_MANIFEST_PATH, encoding="utf-8") as f:
         return json.load(f)
 
@@ -188,12 +179,11 @@ def generate_real_dem_pair(
     crop_idx: int,
     scenario_idx: int,
 ) -> Tuple[SparseSearchInstance, SparseSearchInstance]:
-    """Build paired `(real_inst, occlusion_blind_inst)` on genuine SRTM patch `(group, crop_idx)`.
+    """Return the same scenario with DEM and flat-terrain sensor geometry.
 
-    Both instances share identical grid geometry, POC_0, Markov transition matrix M,
-    drift field, agent specs, and turn constraint; `real_inst` enforces exact 3D SRTM ray-cast
-    LoS self-occlusion whereas `occlusion_blind_inst` uses flat terrain (identical conical FoV
-    but zero terrain occlusion) to isolate occlusion-aware planning gains.
+    Keep the start cells, terrain-informed target prior, transition matrix,
+    drift and turn constraints fixed. The difference includes all effects
+    of elevation on the sensor tables, including slant range and incidence.
     """
     cfg = REAL_DEM_GROUP_CONFIGS[group]
     scen = cfg["scenarios"][scenario_idx]
@@ -263,8 +253,9 @@ def generate_real_dem_pair(
     real_tables = list(_cached_real_type_tables(group, crop_idx))
     flat_tables = list(_cached_flat_type_tables(H, W, cell_m, alpha, nu, gain, alt, fov))
 
-    type0_occl_pct = 100.0 * (1.0 - float(real_tables[0].vis_deg.sum()) / max(1.0, float(flat_tables[0].vis_deg.sum())))
-    type1_occl_pct = 100.0 * (1.0 - float(real_tables[1].vis_deg.sum()) / max(1.0, float(flat_tables[1].vis_deg.sum())))
+    def link_reduction_pct(i: int) -> float:
+        flat_count = max(1, int(flat_tables[i].vis_deg.sum()))
+        return round(100.0 * (1.0 - float(real_tables[i].vis_deg.sum()) / flat_count), 2)
 
     meta_common = {
         "group": group,
@@ -273,11 +264,11 @@ def generate_real_dem_pair(
         "seed": seed,
         "patch": patch_meta,
         "scenario": dict(scen),
-        "type0_occl_pct": round(type0_occl_pct, 2),
-        "type1_occl_pct": round(type1_occl_pct, 2),
+        "type0_link_reduction_pct": link_reduction_pct(0),
+        "type1_link_reduction_pct": link_reduction_pct(1),
         "heterogeneous": True,
-        "simulated_components": "target_poc0,markov_drift,uav_kinematics,poisson_fov_sensor",
-        "real_components": "nasa_srtmgl1_30m_elevation,3d_raycast_los_occlusion,terrain_slope_gradient",
+        "simulated_components": "target_poc0,markov_drift,uav_kinematics,poisson_fov_sensor,terrain_visibility",
+        "real_components": "mapzen_skadi_elevation",
     }
 
     inst_name = f"{group}_c{crop_idx}_s{scenario_idx}_{patch_meta['tile_id']}"
@@ -288,7 +279,7 @@ def generate_real_dem_pair(
         drift_field=drift_field, p_stay=p_stay,
         agents=agents, type_tables=real_tables,
         elevation=elev_flat.copy(), max_turn_deg=max_turn,
-        metadata={**meta_common, "occlusion_blind": False},
+        metadata={**meta_common, "planning_terrain": "dem"},
     )
     blind_inst = SparseSearchInstance(
         name=f"{inst_name}_blind",
@@ -297,7 +288,7 @@ def generate_real_dem_pair(
         drift_field=drift_field, p_stay=p_stay,
         agents=agents, type_tables=flat_tables,
         elevation=np.zeros(N, dtype=np.float32), max_turn_deg=max_turn,
-        metadata={**meta_common, "occlusion_blind": True},
+        metadata={**meta_common, "planning_terrain": "flat"},
     )
     return real_inst, blind_inst
 
@@ -320,14 +311,11 @@ def evaluate_plan_under_true_los(
     blind_plan: Any,
     reopt_sweeps: int = 3,
 ) -> Dict[str, float]:
-    """Evaluate an occlusion-blind plan strictly under real 3D SRTM terrain LoS physics.
+    """Score the flat-terrain plan on the DEM, preserving its path and effort.
 
-    Returns:
-      - `cos_blind_raw`: exact COS of `(blind_plan.paths, blind_plan.efforts)` when terrain-occluded
-        rays yield zero detection.
-      - `cos_blind_path_only`: exact COS along fixed `blind_plan.paths` after exact adjoint
-        effort re-allocation under true 3D LoS (isolating trajectory error from effort waste).
-      - `wasted_effort_pct`: percentage of blind scan effort assigned to terrain-occluded cells.
+    The legacy raw score drops effort without a positive-weight DEM link. The
+    second score uses a fixed number of effort sweeps on the same paths.
+    Each agent pass uses cached fields. No joint optimality guarantee is implied.
     """
     from ..solvers.absrr import PlanState, populate_cache
 
@@ -356,7 +344,7 @@ def evaluate_plan_under_true_los(
 
     raw_plan = populate_cache(real_inst, PlanState(paths=blind_plan.paths.copy(), efforts=eff_fixed, cos=0.0))
 
-    # Fixed-path exact adjoint effort re-optimization (using full forward belief b & backward adjoint q)
+    # Refresh both fields after each agent pass over the fixed paths.
     work = raw_plan.clone(copy_cache=True)
     for _ in range(reopt_sweeps):
         for k in range(K):

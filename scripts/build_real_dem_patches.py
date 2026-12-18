@@ -1,13 +1,12 @@
-"""Extract and verify real NASA/USGS SRTMGL1 (~30m) elevation patches for Real-A, Real-B, Real-C.
+"""Build nominal 30 m search grids from Mapzen Terrain Tiles (Skadi HGT).
 
-Downloads public void-free 1-arcsecond SRTM tiles from AWS Open Data (`elevation-tiles-prod/skadi`)
-into a temporary folder (never leaving raw 14MB tiles inside the git repository), resamples crops onto
-exact isotropic 30.0m metric grids (40x40 = 1.2km x 1.2km), verifies 0 voids and 3D LoS occlusion
-statistics, and saves compact packaged patches into `dyna_search/data/`.
+Skadi is a composite elevation product. The upstream data for each crop have
+not been verified. Keep the legacy NPZ filename for existing experiment scripts.
 """
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 import os
 import sys
@@ -21,10 +20,10 @@ from scipy.ndimage import zoom
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from dyna_search.env.instance import build_agent_sparse_tables
 
-SRTM_SPECS: Dict[str, Dict[str, Any]] = {
+TILE_SPECS: Dict[str, Dict[str, Any]] = {
     "Real-A": {
         "terrain_type": "Mountain Canyon",
-        "purpose": "3D LoS Terrain Occlusion",
+        "purpose": "Terrain-aware sensing",
         "region": "Grand Canyon, Arizona, USA",
         "tile_id": "N36W113",
         "url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi/N36/N36W113.hgt.gz",
@@ -88,7 +87,12 @@ def build_patches(
 
     arrays: Dict[str, np.ndarray] = {}
     manifest: Dict[str, Any] = {
-        "source": "NASA/USGS SRTMGL1 v003 (1 arc-second ~30m) via AWS Open Data elevation-tiles-prod/skadi",
+        "source": "Mapzen Terrain Tiles (Skadi HGT, 1 arc-second) via AWS Open Data elevation-tiles-prod/skadi",
+        "source_documentation": "https://github.com/tilezen/joerd/blob/master/docs/data-sources.md",
+        "attribution": "https://github.com/tilezen/joerd/blob/master/docs/attribution.md",
+        "lineage": "Composite product. Upstream elevation sources have not been verified per crop.",
+        "resampling": "Bilinear interpolation of geographic crops to a nominal metric grid using tile-midpoint latitude.",
+        "visibility_metric": "Net reduction in positive-weight sensor links relative to the flat reference sensor (%).",
         "grid_h": grid_n,
         "grid_w": grid_n,
         "cell_size_m": cell_size_m,
@@ -104,11 +108,13 @@ def build_patches(
     cone_deg_sum = max(1.0, float(t_cone_ref.vis_deg.sum()))
 
     try:
-        for group, spec in SRTM_SPECS.items():
+        for group, spec in TILE_SPECS.items():
             gz_path = os.path.join(dl_dir, f"{spec['tile_id']}.hgt.gz")
             if not os.path.exists(gz_path):
                 print(f"Downloading {spec['url']} -> {gz_path} ...", flush=True)
                 urllib.request.urlretrieve(spec["url"], gz_path)
+            with open(gz_path, "rb") as compressed:
+                tile_sha256 = hashlib.sha256(compressed.read()).hexdigest()
             with gzip.open(gz_path, "rb") as f:
                 tile = np.frombuffer(f.read(), dtype=">i2").reshape(3601, 3601).astype(np.float32)
 
@@ -124,7 +130,7 @@ def build_patches(
                 r0, c0 = int(cspec["r0"]), int(cspec["c0"])
                 sub = tile[r0 : r0 + raw_h, c0 : c0 + raw_w]
                 if np.any(sub < -1000.0):
-                    raise RuntimeError(f"SRTM void detected in {group} crop {idx} ({r0}, {c0})")
+                    raise RuntimeError(f"Elevation void detected in {group} crop {idx} ({r0}, {c0})")
                 met = zoom(sub, (grid_n / raw_h, grid_n / raw_w), order=1).astype(np.float32)
 
                 gy, gx = np.gradient(met, cell_size_m)
@@ -133,7 +139,7 @@ def build_patches(
                     grid_n, grid_n, cell_size_m, obs, alpha=43.5, nu=165.0, sensor_gain=1.0,
                     elevation=met.reshape(-1), altitude_agl=55.0, fov_half_angle_deg=74.0,
                 )
-                occl_pct = 100.0 * (1.0 - float(t_dem.vis_deg.sum()) / cone_deg_sum)
+                reduction = 100.0 * (1.0 - float(t_dem.vis_deg.sum()) / cone_deg_sum)
                 clat = (lat0 + 1.0) - (r0 + 0.5 * raw_h) / 3600.0
                 clon = (
                     -(lon0 - (c0 + 0.5 * raw_w) / 3600.0)
@@ -159,12 +165,12 @@ def build_patches(
                         "relief_m": round(float(met.max() - met.min()), 2),
                         "mean_slope_deg": round(float(sl.mean()), 2),
                         "max_slope_deg": round(float(sl.max()), 2),
-                        "occlusion_rate_pct": round(float(occl_pct), 2),
+                        "reference_link_reduction_pct": round(float(reduction), 2),
                     }
                 )
                 print(
                     f"  {pid}: center=({clat:.4f}, {clon:.4f}) elev=[{met.min():.0f}, {met.max():.0f}]m "
-                    f"relief={met.max() - met.min():.1f}m slope={sl.mean():.1f}deg occl={occl_pct:.1f}%",
+                    f"relief={met.max() - met.min():.1f}m slope={sl.mean():.1f}deg link_reduction={reduction:.1f}%",
                     flush=True,
                 )
 
@@ -173,6 +179,8 @@ def build_patches(
                 "purpose": spec["purpose"],
                 "region": spec["region"],
                 "tile_id": spec["tile_id"],
+                "tile_url": spec["url"],
+                "tile_gz_sha256": tile_sha256,
                 "patches": crop_records,
             }
     finally:

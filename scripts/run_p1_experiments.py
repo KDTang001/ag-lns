@@ -979,17 +979,28 @@ def run_aggregate(args) -> None:
             writer.writerows(wc_rows)
 
     lines = ["# DyNA-Search P1 Critical Experiments (Equal Time, Classical FAB, Random-Perturb, Multi-Seed, Unseen)\n"]
+    lines.extend([
+        "Each ranked table uses n benchmark instances. Repeated solver seeds are averaged within each instance. "
+        "Mean COS and population SD (ddof = 0) summarize the instance scores. Lower Friedman ranks are better.",
+        "",
+        "W/T/L counts wins, ties and losses of the reference method (dashes in its row) against each listed method "
+        "with a tie tolerance of 1e-9. Holm-p adjusts one-sided paired Wilcoxon signed-rank tests "
+        "(reference COS greater) across comparators within each table. No correction spans suites.",
+        "",
+        "In the training stability table, SD is over training-seed means. The final column counts training seeds "
+        "whose mean DyNA COS exceeds the unguided mean by more than 1e-6. These counts are descriptive.",
+    ])
     for key, sdata in merged.items():
         if key == "P1_MultiSeed_Stability":
             lines.append("\n## P1-4 Multi-Seed Training Stability (4 Independent PPO + NGASP Seeds)\n")
-            lines.append("| Benchmark | FAB-DP | Unguided A-BSRR | NGASP (Mean ± Std) | Static-Prior (Mean ± Std) | DyNA-Search (Mean ± Std) | Seeds > Unguided |")
+            lines.append("| Benchmark | FAB-DP | Unguided A-BSRR | NGASP (Mean ± Std) | Static-Prior (Mean ± Std) | DyNA-Search (Mean ± Std) | DyNA seeds > Unguided |")
             lines.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: |")
             for bname, rec in sdata.items():
                 wins_u = sum(1 for v in rec["dyna_per_seed"] if v > rec["unguided_mean"] + 1e-6)
                 lines.append(
                     f"| {bname} (n={rec['n_instances']}) | {rec['fab_dp_mean']:.5f} | {rec['unguided_mean']:.5f} | "
                     f"{rec['ngasp_mean']:.5f} ± {rec['ngasp_std']:.5f} | {rec['static_mean']:.5f} ± {rec['static_std']:.5f} | "
-                    f"**{rec['dyna_mean']:.5f} ± {rec['dyna_std']:.5f}** | {wins_u}/{rec['num_train_seeds']} |"
+                    f"{rec['dyna_mean']:.5f} ± {rec['dyna_std']:.5f} | {wins_u}/{rec['num_train_seeds']} |"
                 )
             continue
 
@@ -1015,7 +1026,7 @@ def run_aggregate(args) -> None:
 
         for m, r in sdata["methods"].items():
             wtl = f"{r['wins']}/{r['ties']}/{r['losses']}" if r["wins"] is not None else "—"
-            hp = f"{r['holm_wilcoxon_p']:.4f}" if r["holm_wilcoxon_p"] is not None else "—"
+            hp = f"{r['holm_wilcoxon_p']:.4g}" if r["holm_wilcoxon_p"] is not None else "—"
             if has_turn and is_wc:
                 lines.append(
                     f"| {m} | {r['cos_mean']:.5f} ± {r['cos_std']:.5f} | {r['max_turn_deg']:.2f}° | "

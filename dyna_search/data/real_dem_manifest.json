@@ -1,14 +1,21 @@
 {
-  "source": "NASA/USGS SRTMGL1 v003 (1 arc-second ~30m) via AWS Open Data elevation-tiles-prod/skadi",
+  "source": "Mapzen Terrain Tiles (Skadi HGT, 1 arc-second) via AWS Open Data elevation-tiles-prod/skadi",
+  "source_documentation": "https://github.com/tilezen/joerd/blob/master/docs/data-sources.md",
+  "attribution": "https://github.com/tilezen/joerd/blob/master/docs/attribution.md",
+  "lineage": "Composite product. Upstream elevation sources have not been verified per crop.",
+  "resampling": "Bilinear interpolation of geographic crops to a nominal metric grid using tile-midpoint latitude.",
+  "visibility_metric": "Net reduction in positive-weight sensor links relative to the flat reference sensor (%).",
   "grid_h": 40,
   "grid_w": 40,
   "cell_size_m": 30.0,
   "groups": {
     "Real-A": {
       "terrain_type": "Mountain Canyon",
-      "purpose": "3D LoS Terrain Occlusion",
+      "purpose": "Terrain-aware sensing",
       "region": "Grand Canyon, Arizona, USA",
       "tile_id": "N36W113",
+      "tile_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi/N36/N36W113.hgt.gz",
+      "tile_gz_sha256": "610e98d96ec4a1627f25b49f99cc61200527ad0314e0be4221d9b30f3276ac06",
       "patches": [
         {
           "patch_id": "Real-A_crop_0",
@@ -25,7 +32,7 @@
           "relief_m": 531.82,
           "mean_slope_deg": 39.65,
           "max_slope_deg": 71.33,
-          "occlusion_rate_pct": 61.05
+          "reference_link_reduction_pct": 61.05
         },
         {
           "patch_id": "Real-A_crop_1",
@@ -42,7 +49,7 @@
           "relief_m": 798.62,
           "mean_slope_deg": 39.2,
           "max_slope_deg": 76.66,
-          "occlusion_rate_pct": 59.61
+          "reference_link_reduction_pct": 59.61
         },
         {
           "patch_id": "Real-A_crop_2",
@@ -59,7 +66,7 @@
           "relief_m": 820.0,
           "mean_slope_deg": 36.99,
           "max_slope_deg": 80.17,
-          "occlusion_rate_pct": 57.33
+          "reference_link_reduction_pct": 57.33
         },
         {
           "patch_id": "Real-A_crop_3",
@@ -76,7 +83,7 @@
           "relief_m": 809.39,
           "mean_slope_deg": 36.18,
           "max_slope_deg": 77.79,
-          "occlusion_rate_pct": 56.91
+          "reference_link_reduction_pct": 56.91
         },
         {
           "patch_id": "Real-A_crop_4",
@@ -93,7 +100,7 @@
           "relief_m": 777.23,
           "mean_slope_deg": 35.03,
           "max_slope_deg": 71.04,
-          "occlusion_rate_pct": 55.5
+          "reference_link_reduction_pct": 55.5
         }
       ]
     },
@@ -102,6 +109,8 @@
       "purpose": "Multi-Agent Spatial Coordination",
       "region": "Blue Ridge Mountains, North Carolina, USA",
       "tile_id": "N35W083",
+      "tile_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi/N35/N35W083.hgt.gz",
+      "tile_gz_sha256": "f6e33a3871eced9a4f26c49bc2a2b223e39bb2d754bf4c64841e80676b8f4a14",
       "patches": [
         {
           "patch_id": "Real-B_crop_0",
@@ -118,7 +127,7 @@
           "relief_m": 299.94,
           "mean_slope_deg": 21.87,
           "max_slope_deg": 38.51,
-          "occlusion_rate_pct": 38.72
+          "reference_link_reduction_pct": 38.72
         },
         {
           "patch_id": "Real-B_crop_1",
@@ -135,7 +144,7 @@
           "relief_m": 274.87,
           "mean_slope_deg": 21.75,
           "max_slope_deg": 43.7,
-          "occlusion_rate_pct": 37.27
+          "reference_link_reduction_pct": 37.27
         },
         {
           "patch_id": "Real-B_crop_2",
@@ -152,7 +161,7 @@
           "relief_m": 295.02,
           "mean_slope_deg": 21.53,
           "max_slope_deg": 39.06,
-          "occlusion_rate_pct": 37.39
+          "reference_link_reduction_pct": 37.39
         },
         {
           "patch_id": "Real-B_crop_3",
@@ -169,7 +178,7 @@
           "relief_m": 263.63,
           "mean_slope_deg": 20.23,
           "max_slope_deg": 38.97,
-          "occlusion_rate_pct": 36.43
+          "reference_link_reduction_pct": 36.43
         },
         {
           "patch_id": "Real-B_crop_4",
@@ -186,7 +195,7 @@
           "relief_m": 248.77,
           "mean_slope_deg": 20.45,
           "max_slope_deg": 34.91,
-          "occlusion_rate_pct": 36.82
+          "reference_link_reduction_pct": 36.82
         }
       ]
     },
@@ -195,6 +204,8 @@
       "purpose": "Joint Heading-Turn & Effort Optimization",
       "region": "Rocky Mountains (Sawatch/Mosquito Range), Colorado, USA",
       "tile_id": "N39W106",
+      "tile_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi/N39/N39W106.hgt.gz",
+      "tile_gz_sha256": "a8c649da9b6ed73e87c920f73e6af6bc52e63d94df211ac088aa7fa9c776cfd4",
       "patches": [
         {
           "patch_id": "Real-C_crop_0",
@@ -211,7 +222,7 @@
           "relief_m": 557.08,
           "mean_slope_deg": 31.05,
           "max_slope_deg": 66.48,
-          "occlusion_rate_pct": 52.44
+          "reference_link_reduction_pct": 52.44
         },
         {
           "patch_id": "Real-C_crop_1",
@@ -228,7 +239,7 @@
           "relief_m": 566.28,
           "mean_slope_deg": 27.8,
           "max_slope_deg": 44.69,
-          "occlusion_rate_pct": 47.84
+          "reference_link_reduction_pct": 47.84
         },
         {
           "patch_id": "Real-C_crop_2",
@@ -245,7 +256,7 @@
           "relief_m": 540.0,
           "mean_slope_deg": 27.63,
           "max_slope_deg": 56.3,
-          "occlusion_rate_pct": 45.68
+          "reference_link_reduction_pct": 45.68
         },
         {
           "patch_id": "Real-C_crop_3",
@@ -262,7 +273,7 @@
           "relief_m": 531.64,
           "mean_slope_deg": 26.73,
           "max_slope_deg": 50.95,
-          "occlusion_rate_pct": 46.48
+          "reference_link_reduction_pct": 46.48
         },
         {
           "patch_id": "Real-C_crop_4",
@@ -279,7 +290,7 @@
           "relief_m": 542.3,
           "mean_slope_deg": 26.36,
           "max_slope_deg": 52.09,
-          "occlusion_rate_pct": 45.24
+          "reference_link_reduction_pct": 45.24
         }
       ]
     }

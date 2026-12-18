@@ -708,6 +708,17 @@ def run_aggregate(args) -> None:
         json.dump({"ppo_logs": ppo_logs, "results": merged}, f, indent=2)
 
     lines = ["# DyNA-Search Journal Evaluation Tables (Friedman + Holm-Wilcoxon)\n"]
+    lines.extend([
+        "Each ranked table uses n benchmark instances. Repeated solver seeds are averaged within each instance. "
+        "Mean COS and population SD (ddof = 0) summarize the instance scores. Lower Friedman ranks are better.",
+        "",
+        "W/T/L counts wins, ties and losses of the reference method (dashes in its row) against each listed method "
+        "with a tie tolerance of 1e-9. Holm-p adjusts one-sided paired Wilcoxon signed-rank tests "
+        "(reference COS greater) across comparators within each table. No correction spans suites.",
+        "",
+        "Proven gap averages relative shortfalls on instances with a certified MILP optimum. "
+        "Dual gap uses MILP upper bounds on all instances. These small-grid results give no guarantee for larger suites.",
+    ])
     for sname, sdata in merged.items():
         lines.append(
             f"\n## {sname} (n={sdata['n_instances']}, Friedman $\\chi^2={sdata['friedman_chi2']:.2f}$, $p={sdata['friedman_p']:.2e}$)\n"
@@ -735,7 +746,7 @@ def run_aggregate(args) -> None:
 
         for m, r in sdata["methods"].items():
             wtl = f"{r['wins']}/{r['ties']}/{r['losses']}" if r["wins"] is not None else "—"
-            hp = f"{r['holm_wilcoxon_p']:.4f}" if r["holm_wilcoxon_p"] is not None else "—"
+            hp = f"{r['holm_wilcoxon_p']:.4g}" if r["holm_wilcoxon_p"] is not None else "—"
             if has_gap:
                 if "proven_opt_gap_pct" in r:
                     pg_s = f"{r['proven_opt_gap_pct']:.2f}%" if r["proven_opt_gap_pct"] is not None else "—"
