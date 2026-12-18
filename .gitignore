@@ -33,3 +33,5 @@ Thumbs.db
 /runs/p1_journal/seeds/seed_*/dyna_final.pt
 /runs/p1_journal/eval_w*.log
 /runs/p1_journal/train_seed_*.log
+/runs/real_dem/visuals/*.gif
+/runs/real_dem/eval_*.log
