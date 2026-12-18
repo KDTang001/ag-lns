@@ -324,13 +324,14 @@ def solve_dyna_lns(
     # Lazy Stage-4 neural hook state
     static_cache = None
     cached_H_list = None
+    last_feats = None
     cached_plan_ver = -1
     plan_ver = 0
     chunk_steps: List[Dict[str, Any]] = []
     completed_chunks: List[Dict[str, Any]] = []
 
     def _build_neural_state(step_idx: int) -> Tuple[Any, ...]:
-        nonlocal static_cache, cached_H_list, cached_plan_ver
+        nonlocal static_cache, cached_H_list, last_feats, cached_plan_ver
         from ..models.lns_features import (
             build_static_lns_cache,
             extract_candidate_vectors,
@@ -361,24 +362,33 @@ def solve_dyna_lns(
             agent_last_imp=agent_last_imp,
             agent_win_ema=agent_win_ema,
         )
+        need_chunk_feats = bool(record_rollout and len(chunk_steps) == 0)
         if mode == "mlp_ppo":
             H_use = None
             feats = None
         elif mode == "neural_static":
             if cached_H_list is None:
-                feats = extract_lns_graph_features(inst, current_plan, pheromone, static_cache)
-                cached_H_list = controller.encode_spatial(feats, device)
+                feats = extract_lns_graph_features(
+                    inst, current_plan, pheromone, static_cache,
+                    stag_ratio=min(1.0, stag_cnt / 5.0), progress=progress,
+                )
+                cached_H_list = controller.encode_spatial(feats, device, no_grad=True)
+                last_feats = feats
                 cached_plan_ver = plan_ver
             else:
-                feats = None
+                feats = last_feats if need_chunk_feats else None
             H_use = cached_H_list
         else:
             if cached_H_list is None or cached_plan_ver != plan_ver:
-                feats = extract_lns_graph_features(inst, current_plan, pheromone, static_cache)
-                cached_H_list = controller.encode_spatial(feats, device)
+                feats = extract_lns_graph_features(
+                    inst, current_plan, pheromone, static_cache,
+                    stag_ratio=min(1.0, stag_cnt / 5.0), progress=progress,
+                )
+                cached_H_list = controller.encode_spatial(feats, device, no_grad=True)
+                last_feats = feats
                 cached_plan_ver = plan_ver
             else:
-                feats = None
+                feats = last_feats if need_chunk_feats else None
             H_use = cached_H_list
         masks_now = valid_action_masks(
             inst, cands_now, remaining_s=budget.remaining(), est_op_dt=est_op_dt, enabled_ops=enabled_ops
@@ -414,19 +424,23 @@ def solve_dyna_lns(
             u_cand = u_mlp = u_global = H_use = feats = None
         else:
             assert controller is not None
+            import torch
+
             candidates, masks, u_cand, u_mlp, u_global, H_use, feats = _build_neural_state(m)
-            act_info = controller.act_and_value(
-                H_use,
-                inst,
-                current_plan,
-                candidates,
-                u_cand,
-                u_mlp,
-                u_global,
-                masks,
-                device=device,
-                deterministic=deterministic,
-            )
+            controller.eval()
+            with torch.no_grad():
+                act_info = controller.act_and_value(
+                    H_use,
+                    inst,
+                    current_plan,
+                    candidates,
+                    u_cand,
+                    u_mlp,
+                    u_global,
+                    masks,
+                    device=device,
+                    deterministic=deterministic,
+                )
             op_id = int(act_info["op"])
             tgt_idx = int(act_info["tgt_idx"])
             temp_idx = int(act_info["temp_idx"])

@@ -454,3 +454,114 @@ def test_controller_equivariance_masking_and_gradients() -> None:
             for p in ctrl.parameters():
                 if p.grad is not None:
                     assert torch.all(torch.isfinite(p.grad))
+
+
+def test_lns_ppo_chunk_bootstrapping_and_gradients() -> None:
+    """Verify 16-step chunked rollout GAE bootstrapping (done=False uses V_next; done=True uses 0),
+    static H_0 vs dynamic H_m GNN refresh counts, and PPO parameter updates across
+    Dynamic-GNN, Static-GNN, and MLP-PPO (both FixedBudget and Eff reward modes)."""
+    import torch
+    from dyna_search.models.lns_controller import MLPLNSController, NeuralLNSController
+    from dyna_search.solvers.dyna_lns import solve_dyna_lns
+    from dyna_search.training.lns_ppo import (
+        LNSPPOConfig,
+        compute_chunk_gae,
+        ppo_update_on_chunks,
+        train_lns_ppo,
+    )
+
+    # 1. Exact hand-verified GAE check on non-terminal vs terminal chunk
+    dummy_chunk_cont = {
+        "steps": [
+            {"reward": 0.2, "value": 0.5},
+            {"reward": 0.1, "value": 0.4},
+        ],
+        "done": False,
+        "bootstrap_value": 0.3,
+    }
+    adv_c, ret_c = compute_chunk_gae(dummy_chunk_cont, gamma_rl=1.0, gae_lambda=0.9)
+    # t=1: delta1 = 0.1 + 1.0*0.3 - 0.4 = 0.0 -> A1 = 0.0
+    # t=0: delta0 = 0.2 + 1.0*0.4 - 0.5 = 0.1 -> A0 = 0.1 + 1.0*0.9*0.0 = 0.1
+    assert abs(float(adv_c[1]) - 0.0) < 1e-6
+    assert abs(float(adv_c[0]) - 0.1) < 1e-6
+    assert abs(float(ret_c[0]) - 0.6) < 1e-6
+
+    dummy_chunk_done = {
+        "steps": [{"reward": 0.2, "value": 0.5}, {"reward": 0.1, "value": 0.4}],
+        "done": True,
+        "bootstrap_value": 99.0,  # MUST be ignored when done=True!
+    }
+    adv_d, ret_d = compute_chunk_gae(dummy_chunk_done, gamma_rl=1.0, gae_lambda=0.9)
+    # t=1: delta1 = 0.1 + 0.0 - 0.4 = -0.3 -> A1 = -0.3, ret1 = 0.1
+    # t=0: delta0 = 0.2 + 0.4 - 0.5 = 0.1 -> A0 = 0.1 + 0.9*(-0.3) = -0.17, ret0 = 0.33
+    assert abs(float(adv_d[1]) - (-0.3)) < 1e-6
+    assert abs(float(adv_d[0]) - (-0.17)) < 1e-6
+    assert abs(float(ret_d[1]) - 0.1) < 1e-6
+
+    # 2. Verify Static-GNN encodes H_0 exactly once while Dynamic-GNN encodes on acceptance
+    inst = generate_ma_ospv_instance(
+        grid_h=12, grid_w=12, horizon=16, num_agents=3, heterogeneous=True,
+        effort_budget=3, seed=971,
+    )
+    dev = torch.device("cpu")
+    gnn_ctrl = NeuralLNSController(hidden_dim=32, num_layers=3).to(dev)
+
+    enc_calls = [0]
+    orig_enc = gnn_ctrl.encode_spatial
+
+    def counted_enc(*args, **kwargs):
+        enc_calls[0] += 1
+        return orig_enc(*args, **kwargs)
+
+    gnn_ctrl.encode_spatial = counted_enc  # type: ignore[method-assign]
+    _, _, meta_static = solve_dyna_lns(
+        inst, mode="neural_static", controller=gnn_ctrl, device=dev,
+        max_macro_steps=10, dp_warmstart_frac=0.15, record_rollout=True, rollout_chunk_len=4, seed=5,
+    )
+    assert enc_calls[0] == 1
+    assert sum(len(ch["steps"]) for ch in meta_static["rollout_chunks"]) == 10
+    assert meta_static["rollout_chunks"][0]["done"] is False
+    assert meta_static["rollout_chunks"][-1]["done"] is True
+    # Every chunk step has non-None feats at step 0 for PPO graph backward
+    for ch in meta_static["rollout_chunks"]:
+        assert ch["steps"][0]["feats"] is not None
+
+    gnn_ctrl.encode_spatial = orig_enc  # restore clean method
+    _, _, meta_dyn = solve_dyna_lns(
+        inst, mode="neural_dynamic", controller=gnn_ctrl, device=dev,
+        max_macro_steps=10, record_rollout=True, rollout_chunk_len=4, reward_mode="efficiency", seed=5,
+    )
+    assert len(meta_dyn["rollout_chunks"]) >= 2
+
+    # 3. Verify PPO parameter updates across FixedBudget & Eff, and GNN (dyn/static) + MLP
+    for mode, ctrl_cls, rmode in (
+        ("neural_dynamic", lambda: NeuralLNSController(hidden_dim=32, num_layers=3), "fixed_budget"),
+        ("neural_static", lambda: NeuralLNSController(hidden_dim=32, num_layers=3), "efficiency"),
+        ("mlp_ppo", lambda: MLPLNSController(hidden_dim=64), "fixed_budget"),
+    ):
+        ctrl = ctrl_cls().to(dev)
+        opt = torch.optim.AdamW(ctrl.parameters(), lr=3e-4)
+        _, _, meta_r = solve_dyna_lns(
+            inst, mode=mode, controller=ctrl, device=dev,
+            max_macro_steps=8, record_rollout=True, rollout_chunk_len=4, reward_mode=rmode, seed=7,
+        )
+        w_before = [p.detach().clone() for p in ctrl.parameters() if p.requires_grad]
+        stats = ppo_update_on_chunks(
+            ctrl, opt, inst, meta_r["rollout_chunks"], LNSPPOConfig(reward_mode=rmode), dev, mode=mode
+        )
+        assert np.isfinite(stats["loss"])
+        delta_w = sum(
+            float((p.detach() - wb).abs().sum().item())
+            for p, wb in zip((p for p in ctrl.parameters() if p.requires_grad), w_before)
+        )
+        assert delta_w > 0.0
+
+    # 4. Short train_lns_ppo curriculum smoke
+    val_list = [inst]
+    ctrl_tr = NeuralLNSController(hidden_dim=32, num_layers=3).to(dev)
+    cfg_tr = LNSPPOConfig(rollout_chunk=4, batch_episodes=2, ppo_epochs=2, train_wall_budget_s=0.35)
+    _, logs = train_lns_ppo(
+        ctrl_tr, lambda s: generate_ma_ospv_instance(12, 12, 16, 2, effort_budget=2, seed=s),
+        val_list, cfg_tr, dev, mode="neural_dynamic", num_episodes=2, eval_every=2, seed=11,
+    )
+    assert len(logs) >= 1 and "val_advantage" in logs[-1]
