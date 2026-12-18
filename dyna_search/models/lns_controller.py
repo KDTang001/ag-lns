@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import time
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
@@ -317,15 +318,25 @@ class NeuralLNSController(nn.Module):
         deterministic: bool = False,
         chosen_action: Optional[Tuple[int, int, int]] = None,
         generator: Optional[torch.Generator] = None,
+        profile_timing: bool = False,
     ) -> Dict[str, Any]:
         assert H_list is not None
         dev = device if device is not None else next(self.parameters()).device
+        if profile_timing:
+            if dev.type == "cuda":
+                torch.cuda.synchronize(dev)
+            t_p0 = time.perf_counter()
         cand_in, u_g_t = self._build_cand_inputs(
             H_list, inst, plan_or_paths, candidates, u_cand, u_global, dev
         )
         op_m = torch.from_numpy(masks["op_mask"]).to(device=dev, dtype=torch.bool)
         tgt_m = torch.from_numpy(masks["tgt_masks"]).to(device=dev, dtype=torch.bool)
-        return self.head_core.forward_policy(
+        if profile_timing:
+            if dev.type == "cuda":
+                torch.cuda.synchronize(dev)
+            pool_s = time.perf_counter() - t_p0
+            t_h0 = time.perf_counter()
+        out = self.head_core.forward_policy(
             cand_in,
             u_g_t,
             op_m,
@@ -334,6 +345,12 @@ class NeuralLNSController(nn.Module):
             chosen_action=chosen_action,
             generator=generator,
         )
+        if profile_timing:
+            if dev.type == "cuda":
+                torch.cuda.synchronize(dev)
+            out["spatial_pool_s"] = pool_s
+            out["policy_head_s"] = time.perf_counter() - t_h0
+        return out
 
     def value_only(
         self,
@@ -404,12 +421,22 @@ class MLPLNSController(nn.Module):
         deterministic: bool = False,
         chosen_action: Optional[Tuple[int, int, int]] = None,
         generator: Optional[torch.Generator] = None,
+        profile_timing: bool = False,
     ) -> Dict[str, Any]:
         dev = device if device is not None else next(self.parameters()).device
+        if profile_timing:
+            if dev.type == "cuda":
+                torch.cuda.synchronize(dev)
+            t_p0 = time.perf_counter()
         cand_in, u_g_t = self._build_cand_inputs(u_cand, u_mlp, u_global, dev)
         op_m = torch.from_numpy(masks["op_mask"]).to(device=dev, dtype=torch.bool)
         tgt_m = torch.from_numpy(masks["tgt_masks"]).to(device=dev, dtype=torch.bool)
-        return self.head_core.forward_policy(
+        if profile_timing:
+            if dev.type == "cuda":
+                torch.cuda.synchronize(dev)
+            pool_s = time.perf_counter() - t_p0
+            t_h0 = time.perf_counter()
+        out = self.head_core.forward_policy(
             cand_in,
             u_g_t,
             op_m,
@@ -418,6 +445,12 @@ class MLPLNSController(nn.Module):
             chosen_action=chosen_action,
             generator=generator,
         )
+        if profile_timing:
+            if dev.type == "cuda":
+                torch.cuda.synchronize(dev)
+            out["spatial_pool_s"] = pool_s
+            out["policy_head_s"] = time.perf_counter() - t_h0
+        return out
 
     def value_only(
         self,

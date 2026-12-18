@@ -794,3 +794,38 @@ def test_ppo_chunk_boundary_budget_expiry_marks_done_true(monkeypatch) -> None:
     assert len(m_b["rollout_chunks"]) == 1
     assert m_b["rollout_chunks"][-1]["done"] is True
     assert m_b["rollout_chunks"][-1]["bootstrap_value"] == 0.0
+
+
+def test_dyna_lns_profile_timing_breakdown() -> None:
+    """Verify optional profile_timing captures exact sub-module wall-clock breakdown without breaking default API."""
+    import torch
+
+    from dyna_search.models.lns_controller import NeuralLNSController
+    from dyna_search.solvers.dyna_lns import solve_dyna_lns
+
+    inst = generate_ma_ospv_instance(
+        grid_h=10, grid_w=10, horizon=12, num_agents=2, heterogeneous=True, effort_budget=2, seed=994
+    )
+    dev = torch.device("cpu")
+    ctrl = NeuralLNSController(hidden_dim=16, num_layers=2).to(dev)
+
+    _, _, m_off = solve_dyna_lns(inst, mode="neural_dynamic", controller=ctrl, device=dev, max_macro_steps=4, seed=1)
+    assert "timing_breakdown" not in m_off
+
+    _, _, m_st = solve_dyna_lns(
+        inst, mode="neural_static", controller=ctrl, device=dev, max_macro_steps=5, seed=1, profile_timing=True
+    )
+    tb_st = m_st["timing_breakdown"]
+    assert tb_st["gnn_encode_calls"] == 1
+    for k in (
+        "warmstart_dp_s", "cand_and_mask_s", "cand_vec_extract_s",
+        "graph_feat_extract_s", "gnn_encode_s", "spatial_pool_s",
+        "policy_head_s", "accept_and_sync_s", "final_cache_s",
+    ):
+        assert tb_st[k] >= 0.0
+    assert tb_st["spatial_pool_s"] > 0.0 and tb_st["policy_head_s"] > 0.0
+
+    _, _, m_dy = solve_dyna_lns(
+        inst, mode="neural_dynamic", controller=ctrl, device=dev, max_macro_steps=5, seed=1, profile_timing=True
+    )
+    assert m_dy["timing_breakdown"]["gnn_encode_calls"] >= 1

@@ -255,6 +255,7 @@ def solve_dyna_lns(
     rollout_chunk_len: int = 16,
     reward_mode: str = "fixed_budget",
     on_chunk_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+    profile_timing: bool = False,
 ) -> Tuple[PlanState, List[float], Dict[str, Any]]:
     """Run unified LNS search with shared operators, warmstart, and strict budget accounting.
 
@@ -332,6 +333,27 @@ def solve_dyna_lns(
     pending_state: Optional[Tuple[int, Tuple[Any, ...]]] = None
     pending_chunk: Optional[Dict[str, Any]] = None
     was_ctrl_training = bool(getattr(controller, "training", False)) if controller is not None else False
+    tprof: Optional[Dict[str, Any]] = (
+        {
+            "warmstart_dp_s": float(warmstart_s),
+            "static_cache_s": 0.0,
+            "cand_and_mask_s": 0.0,
+            "cand_vec_extract_s": 0.0,
+            "graph_feat_extract_s": 0.0,
+            "gnn_encode_s": 0.0,
+            "gnn_encode_calls": 0,
+            "spatial_pool_s": 0.0,
+            "policy_head_s": 0.0,
+            "op0_exec_s": 0.0,
+            "op1_exec_s": 0.0,
+            "op2_exec_s": 0.0,
+            "op3_exec_s": 0.0,
+            "accept_and_sync_s": 0.0,
+            "final_cache_s": 0.0,
+        }
+        if profile_timing
+        else None
+    )
     torch_action_seed: Optional[int] = None
     torch_gen = None
     if controller is not None:
@@ -346,6 +368,8 @@ def solve_dyna_lns(
                 gen_dev = d_arg
         torch_gen = torch.Generator(device=gen_dev)
         torch_gen.manual_seed(torch_action_seed)
+    else:
+        gen_dev = None
 
     def _build_neural_state(step_idx: int) -> Tuple[Any, ...]:
         nonlocal static_cache, cached_H_list, last_feats, cached_plan_ver
@@ -356,7 +380,10 @@ def solve_dyna_lns(
         )
 
         if static_cache is None:
+            t_sc0 = time.perf_counter() if tprof is not None else 0.0
             static_cache = build_static_lns_cache(inst, num_epochs=pheromone.G)
+            if tprof is not None:
+                tprof["static_cache_s"] += time.perf_counter() - t_sc0
         progress = (
             min(1.0, budget.elapsed() / max(float(wall_budget_s), 1e-6))
             if wall_budget_s is not None
@@ -367,7 +394,11 @@ def solve_dyna_lns(
             if wall_budget_s is not None
             else max(0.0, 1.0 - progress)
         )
+        t_cm0 = time.perf_counter() if tprof is not None else 0.0
         cands_now = generate_candidate_windows(inst, current_plan, window_len=window_len)
+        if tprof is not None:
+            tprof["cand_and_mask_s"] += time.perf_counter() - t_cm0
+            t_cv0 = time.perf_counter()
         u_cand, u_mlp, u_global = extract_candidate_vectors(
             inst,
             current_plan,
@@ -379,17 +410,30 @@ def solve_dyna_lns(
             agent_last_imp=agent_last_imp,
             agent_win_ema=agent_win_ema,
         )
+        if tprof is not None:
+            tprof["cand_vec_extract_s"] += time.perf_counter() - t_cv0
         need_chunk_feats = bool(record_rollout and len(chunk_steps) == 0)
         if mode == "mlp_ppo":
             H_use = None
             feats = None
         elif mode == "neural_static":
             if cached_H_list is None:
+                t_gf0 = time.perf_counter() if tprof is not None else 0.0
                 feats = extract_lns_graph_features(
                     inst, current_plan, pheromone, static_cache,
                     stag_ratio=min(1.0, stag_cnt / 5.0), progress=progress,
                 )
+                if tprof is not None:
+                    tprof["graph_feat_extract_s"] += time.perf_counter() - t_gf0
+                    if gen_dev is not None and gen_dev.type == "cuda":
+                        torch.cuda.synchronize(gen_dev)
+                    t_ge0 = time.perf_counter()
                 cached_H_list = controller.encode_spatial(feats, device, no_grad=True)
+                if tprof is not None:
+                    if gen_dev is not None and gen_dev.type == "cuda":
+                        torch.cuda.synchronize(gen_dev)
+                    tprof["gnn_encode_s"] += time.perf_counter() - t_ge0
+                    tprof["gnn_encode_calls"] += 1
                 last_feats = feats
                 cached_plan_ver = plan_ver
             else:
@@ -397,19 +441,33 @@ def solve_dyna_lns(
             H_use = cached_H_list
         else:
             if cached_H_list is None or cached_plan_ver != plan_ver:
+                t_gf0 = time.perf_counter() if tprof is not None else 0.0
                 feats = extract_lns_graph_features(
                     inst, current_plan, pheromone, static_cache,
                     stag_ratio=min(1.0, stag_cnt / 5.0), progress=progress,
                 )
+                if tprof is not None:
+                    tprof["graph_feat_extract_s"] += time.perf_counter() - t_gf0
+                    if gen_dev is not None and gen_dev.type == "cuda":
+                        torch.cuda.synchronize(gen_dev)
+                    t_ge0 = time.perf_counter()
                 cached_H_list = controller.encode_spatial(feats, device, no_grad=True)
+                if tprof is not None:
+                    if gen_dev is not None and gen_dev.type == "cuda":
+                        torch.cuda.synchronize(gen_dev)
+                    tprof["gnn_encode_s"] += time.perf_counter() - t_ge0
+                    tprof["gnn_encode_calls"] += 1
                 last_feats = feats
                 cached_plan_ver = plan_ver
             else:
                 feats = last_feats if need_chunk_feats else None
             H_use = cached_H_list
+        t_mk0 = time.perf_counter() if tprof is not None else 0.0
         masks_now = valid_action_masks(
             inst, cands_now, remaining_s=budget.remaining(), est_op_dt=est_op_dt, enabled_ops=enabled_ops
         )
+        if tprof is not None:
+            tprof["cand_and_mask_s"] += time.perf_counter() - t_mk0
         return cands_now, masks_now, u_cand, u_mlp, u_global, H_use, feats
 
     for m in range(n_macros):
@@ -426,6 +484,7 @@ def solve_dyna_lns(
         )
 
         if classical_pol is not None:
+            t_cm0 = time.perf_counter() if tprof is not None else 0.0
             candidates = generate_candidate_windows(inst, current_plan, window_len=window_len)
             masks = valid_action_masks(
                 inst,
@@ -434,9 +493,14 @@ def solve_dyna_lns(
                 est_op_dt=est_op_dt,
                 enabled_ops=enabled_ops,
             )
+            if tprof is not None:
+                tprof["cand_and_mask_s"] += time.perf_counter() - t_cm0
+                t_ph0 = time.perf_counter()
             op_id, tgt_idx, temp_idx = classical_pol.select_action(
                 masks["op_mask"], masks["tgt_masks"], candidates, stag_cnt, rng
             )
+            if tprof is not None:
+                tprof["policy_head_s"] += time.perf_counter() - t_ph0
             act_info = None
             u_cand = u_mlp = u_global = H_use = feats = None
         else:
@@ -462,7 +526,11 @@ def solve_dyna_lns(
                     device=device,
                     deterministic=deterministic,
                     generator=torch_gen,
+                    profile_timing=profile_timing,
                 )
+            if tprof is not None:
+                tprof["spatial_pool_s"] += float(act_info.get("spatial_pool_s", 0.0))
+                tprof["policy_head_s"] += float(act_info.get("policy_head_s", 0.0))
             op_id = int(act_info["op"])
             tgt_idx = int(act_info["tgt_idx"])
             temp_idx = int(act_info["temp_idx"])
@@ -471,6 +539,7 @@ def solve_dyna_lns(
             break
 
         cand_spec = candidates[tgt_idx]
+        t_op0 = time.perf_counter() if tprof is not None else 0.0
         cand_plan, op_dt, dirty_win = execute_lns_operator(
             inst,
             ws,
@@ -482,11 +551,14 @@ def solve_dyna_lns(
             rng=rng,
             budget=budget,
         )
+        if tprof is not None:
+            tprof[f"op{op_id}_exec_s"] += time.perf_counter() - t_op0
         op_counts[op_id] = op_counts.get(op_id, 0) + 1
         est_op_dt[op_id] = 0.7 * est_op_dt.get(op_id, op_dt) + 0.3 * op_dt
         last_dt = op_dt
 
         outcome_code = 0
+        t_acc0 = time.perf_counter() if tprof is not None else 0.0
         if cand_plan is not None and not budget.expired():
             assert budget.best is not None
             outcome_code = accept.classify(
@@ -530,6 +602,8 @@ def solve_dyna_lns(
 
         if classical_pol is not None:
             classical_pol.record_outcome(op_id, cand_spec.tier, temp_idx, outcome_code)
+        if tprof is not None:
+            tprof["accept_and_sync_s"] += time.perf_counter() - t_acc0
 
         assert budget.best is not None
         new_best_cos = float(budget.best.cos)
@@ -605,10 +679,13 @@ def solve_dyna_lns(
     if controller is not None and was_ctrl_training:
         controller.train()
     assert budget.best is not None
+    t_fc0 = time.perf_counter() if tprof is not None else 0.0
     final_best = populate_cache(inst, budget.best.clone(copy_cache=False))
     feas_ok = (
         True if inst.max_turn_deg is None else bool(check_trajectory_feasibility(inst, final_best.paths).feasible)
     )
+    if tprof is not None:
+        tprof["final_cache_s"] = time.perf_counter() - t_fc0
     timing = budget.finalize_timing()
     metrics: Dict[str, Any] = {
         **timing,
@@ -622,4 +699,6 @@ def solve_dyna_lns(
         "feasible_best": feas_ok,
         "rollout_chunks": completed_chunks,
     }
+    if tprof is not None:
+        metrics["timing_breakdown"] = tprof
     return final_best, history, metrics
