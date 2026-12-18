@@ -27,6 +27,8 @@ from ..env.adjoint import (
 from ..env.instance import SparseSearchInstance
 from ._numba_kernels import (
     HAS_NUMBA,
+    bounded_bfs_dist_njit,
+    bounded_turn_reach_njit,
     csr_matvec_prod_into,
     optimal_effort_continuous_njit,
     optimal_effort_discrete_njit,
@@ -430,16 +432,40 @@ def _rollout_agent_window(
         return True
 
     dist_to_end: Optional[Dict[int, int]] = None
+    dist_arr: Optional[np.ndarray] = None
     turn_reach: Optional[List[set]] = None
+    turn_reach_mat: Optional[np.ndarray] = None
     if is_bridge:
         anchor_cell = int(plan.paths[k, t_b])
-        dist_to_end = _bounded_bfs_distances(tbl.rev_acc_nbrs, tbl.rev_acc_deg, anchor_cell, t_b - t_a)
-        if inst.max_turn_deg is not None and (t_b - t_a) >= 2:
-            post_anchor = int(plan.paths[k, t_b + 1]) if (t_b + 1) < T else -1
-            cos_min_b = float(np.cos(np.deg2rad(float(inst.max_turn_deg)))) - 1e-6
-            turn_reach = _bounded_turn_reachable(
-                tbl, coords64, dist_to_end, anchor_cell, post_anchor, t_b - t_a, cos_min_b
-            )
+        if HAS_NUMBA:
+            dist_arr = bounded_bfs_dist_njit(tbl.rev_acc_nbrs, tbl.rev_acc_deg, anchor_cell, t_b - t_a)
+            if inst.max_turn_deg is not None and (t_b - t_a) >= 2:
+                post_anchor = int(plan.paths[k, t_b + 1]) if (t_b + 1) < T else -1
+                cos_min_b = float(np.cos(np.deg2rad(float(inst.max_turn_deg)))) - 1e-6
+                turn_reach_mat = bounded_turn_reach_njit(
+                    len(tbl.edge_src),
+                    t_b - t_a,
+                    anchor_cell,
+                    post_anchor,
+                    cos_min_b,
+                    coords64,
+                    dist_arr,
+                    tbl.acc_nbrs,
+                    tbl.acc_deg,
+                    tbl.acc_edge_id,
+                    tbl.rev_acc_nbrs,
+                    tbl.rev_acc_deg,
+                    tbl.edge_src,
+                    tbl.edge_dst,
+                )
+        else:
+            dist_to_end = _bounded_bfs_distances(tbl.rev_acc_nbrs, tbl.rev_acc_deg, anchor_cell, t_b - t_a)
+            if inst.max_turn_deg is not None and (t_b - t_a) >= 2:
+                post_anchor = int(plan.paths[k, t_b + 1]) if (t_b + 1) < T else -1
+                cos_min_b = float(np.cos(np.deg2rad(float(inst.max_turn_deg)))) - 1e-6
+                turn_reach = _bounded_turn_reachable(
+                    tbl, coords64, dist_to_end, anchor_cell, post_anchor, t_b - t_a, cos_min_b
+                )
 
     if uniform_effort:
         effort_fn = uniform_effort_discrete
@@ -475,14 +501,18 @@ def _rollout_agent_window(
         eids_a = tbl.acc_edge_id[cur_p, :deg_a]
         rem_hops = t_b - t_next
 
-        if is_bridge and dist_to_end is not None:
+        if is_bridge and dist_arr is not None:
+            valid = dist_arr[nbrs_a] <= rem_hops
+        elif is_bridge and dist_to_end is not None:
             valid = np.array([dist_to_end.get(int(r), 10**9) <= rem_hops for r in nbrs_a], dtype=bool)
         else:
             valid = np.ones(deg_a, dtype=bool)
 
         if coords_kin is not None:
             p2 = int(plan.paths[k, t - 1]) if t >= 1 else -1
-            if is_bridge and turn_reach is not None and 1 <= rem_hops < len(turn_reach):
+            if is_bridge and turn_reach_mat is not None and 1 <= rem_hops < turn_reach_mat.shape[0]:
+                valid = valid & (eids_a >= 0) & (turn_reach_mat[rem_hops, eids_a] != 0)
+            elif is_bridge and turn_reach is not None and 1 <= rem_hops < len(turn_reach):
                 valid = valid & np.array([(cur_p, int(r)) in turn_reach[rem_hops] for r in nbrs_a], dtype=bool)
             elif is_bridge and (t_b - t_a) == 1 and t_next == t_b:
                 valid = valid & (nbrs_a == int(plan.paths[k, t_b]))
@@ -617,29 +647,38 @@ def execute_lns_operator(
 
     if op_id == OP_LOCAL_FBA:
         k = int(cand.agent_a)
-        t_a, t_b, is_bridge = int(cand.t_a), int(cand.t_b), bool(cand.is_bridge)
+        base_ta, base_tb = int(cand.t_a), int(cand.t_b)
+        Lw_win = max(2, base_tb - base_ta)
         work = current_plan.clone(copy_cache=True)
         ws_local = LNSWorkspace(
             T=ws.T, K=ws.K, N=ws.N,
             prefix_cos=ws.prefix_cos.copy(),
             eff_pad=ws.eff_pad,
         )
-        base_snap = ws_local.snapshot_window(work, t_a, t_b)
+        has_dep = inst.agents[k].depot_cell is not None
         best_trial_snap = None
         best_trial_cos = -1.0
+        best_win = (base_ta, base_tb)
 
         num_trials = 3 if temp_tier_idx > 0 else 2
         repair_agents = list(range(K)) if K <= 4 else [k, (k + 1) % K]
-        q_start = min(T - 1, t_b) if is_bridge else (T - 1)
-        last_sample = (t_b - 1) if is_bridge else t_b
 
         for tr_idx in range(num_trials):
             if deadline is not None and tr_idx > 0 and time.perf_counter() >= deadline:
                 break
-            ws_local.restore_window(work, base_snap)
+            if tr_idx > 0 and cand.kind == "single_hotspot" and (T - 1) > Lw_win:
+                shift = int(rng.integers(-2, 3))
+                t_a = int(np.clip(base_ta + shift, 0, max(0, (T - 1) - Lw_win)))
+                t_b = min(T - 1, t_a + Lw_win)
+                is_bridge = bool(t_b < T - 1 or has_dep)
+            else:
+                t_a, t_b, is_bridge = base_ta, base_tb, bool(cand.is_bridge)
+
+            q_start = min(T - 1, t_b) if is_bridge else (T - 1)
+            last_sample = (t_b - 1) if is_bridge else t_b
+            tr_snap = ws_local.snapshot_window(work, t_a, t_b)
+
             _strip_agent_window(inst, work, k, t_a + 1, last_sample)
-            if t_b < T - 1:
-                pass  # q[t_b] stays exact!
             retreat_window_q(inst, work, t_a, q_start, use_adjoint_q=use_adjoint_q)
 
             ok = _rollout_agent_window(
@@ -649,6 +688,7 @@ def execute_lns_operator(
                 use_adjoint_q=use_adjoint_q,
             )
             if not ok:
+                ws_local.restore_window(work, tr_snap)
                 continue
             eval_window_cos(inst, work, t_a, t_b, ws_local)
             retreat_window_q(inst, work, t_a, q_start, use_adjoint_q=use_adjoint_q)
@@ -661,17 +701,20 @@ def execute_lns_operator(
             )
             tr_cos = eval_window_cos(inst, work, t_a, t_b, ws_local)
             if inst.max_turn_deg is not None and not check_trajectory_feasibility(inst, work.paths).feasible:
+                ws_local.restore_window(work, tr_snap)
                 continue
             if tr_cos > best_trial_cos:
                 best_trial_cos = tr_cos
                 best_trial_snap = ws_local.snapshot_window(work, t_a, t_b)
+                best_win = (t_a, t_b)
+            ws_local.restore_window(work, tr_snap)
 
         dt = max(0.0, time.perf_counter() - t0)
         if best_trial_snap is None:
-            return None, dt, (t_a, t_b)
+            return None, dt, best_win
         ws_local.restore_window(work, best_trial_snap)
         work.cos = float(best_trial_cos)
-        return work, dt, (t_a, t_b)
+        return work, dt, best_win
 
     if op_id == OP_SINGLE_DP:
         k = int(cand.agent_a)
@@ -811,15 +854,19 @@ def execute_lns_operator(
         return work, max(0.0, time.perf_counter() - t0), (t_a, t_b)
 
     if op_id == OP_ESCAPE:
+        from copy import copy
         from .dyna_solver import _sample_joint_neural_pheromone_plan
 
-        # Soften pheromone mildly on escape without mutating global pheromone permanently on failure
+        # Sample using a softly decayed pheromone copy so rejected escapes keep incumbent memory
         soft_lam = 0.25 + 0.25 * float(temp_tier_idx)
-        for atype_tab in pheromone.tables:
-            atype_tab[:] = (1.0 - soft_lam) * atype_tab + soft_lam * pheromone.tau0
+        pher_soft = copy(pheromone)
+        pher_soft.tables = [
+            ((1.0 - soft_lam) * tab + soft_lam * (0.5 * (float(tmin) + float(pheromone.tau_max)))).astype(np.float32)
+            for tab, tmin in zip(pheromone.tables, pheromone.tau_mins)
+        ]
 
         warm_j = _sample_joint_neural_pheromone_plan(
-            inst, pheromone, None, rng,
+            inst, pher_soft, None, rng,
             temp=max(0.25, temp * 0.65),
             gamma_neural=0.0,
             continuous_effort=continuous_effort,

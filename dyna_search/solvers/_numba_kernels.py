@@ -1326,3 +1326,119 @@ def sync_full_cache_from_window_njit(
             rem += S[T - 1, r] * b[T - 1, r]
         return 1.0 - rem
     return prefix_cos[T]
+
+
+@njit(cache=True)
+def bounded_bfs_dist_njit(
+    rev_acc_nbrs: np.ndarray,  # (N, max_deg_R) int32
+    rev_acc_deg: np.ndarray,   # (N,) int32
+    target_cell: int,
+    max_hops: int,
+) -> np.ndarray:
+    """Fast Numba bounded BFS returning int32 hop distances <= max_hops (else 1e9)."""
+    N = rev_acc_deg.shape[0]
+    dist = np.full(N, 1000000000, dtype=np.int32)
+    queue = np.empty(N, dtype=np.int32)
+    head = 0
+    tail = 0
+    dist[target_cell] = 0
+    queue[tail] = target_cell
+    tail += 1
+    while head < tail:
+        u = queue[head]
+        head += 1
+        du = dist[u]
+        if du >= max_hops:
+            continue
+        deg = rev_acc_deg[u]
+        for j in range(deg):
+            v = rev_acc_nbrs[u, j]
+            if dist[v] == 1000000000:
+                dist[v] = du + 1
+                queue[tail] = v
+                tail += 1
+    return dist
+
+
+@njit(cache=True)
+def _find_edge_id_njit(acc_nbrs: np.ndarray, acc_deg: np.ndarray, acc_edge_id: np.ndarray, u: int, v: int) -> int:
+    du = acc_deg[u]
+    for j in range(du):
+        if acc_nbrs[u, j] == v:
+            return acc_edge_id[u, j]
+    return -1
+
+
+@njit(cache=True)
+def _turn_ok_coords_njit(coords: np.ndarray, a: int, b: int, c: int, cos_min: float) -> bool:
+    if b == a or c == b:
+        return False
+    v1x = coords[b, 0] - coords[a, 0]
+    v1y = coords[b, 1] - coords[a, 1]
+    v2x = coords[c, 0] - coords[b, 0]
+    v2y = coords[c, 1] - coords[b, 1]
+    n1 = np.hypot(v1x, v1y)
+    n2 = np.hypot(v2x, v2y)
+    if n1 <= 1e-9 or n2 <= 1e-9:
+        return False
+    return ((v1x * v2x + v1y * v2y) / (n1 * n2)) >= cos_min
+
+
+@njit(cache=True)
+def bounded_turn_reach_njit(
+    E: int,
+    max_hops: int,
+    anchor: int,
+    post_anchor: int,
+    cos_min: float,
+    coords: np.ndarray,        # (N, 2) float64
+    dist_arr: np.ndarray,      # (N,) int32
+    acc_nbrs: np.ndarray,      # (N, max_deg_A) int32
+    acc_deg: np.ndarray,       # (N,) int32
+    acc_edge_id: np.ndarray,   # (N, max_deg_A) int32
+    rev_acc_nbrs: np.ndarray,  # (N, max_deg_R) int32
+    rev_acc_deg: np.ndarray,   # (N,) int32
+    edge_src: np.ndarray,      # (E,) int32
+    edge_dst: np.ndarray,      # (E,) int32
+) -> np.ndarray:
+    """Fast Numba exact equivalent of `_bounded_turn_reachable`, returning uint8 (max_hops, E)."""
+    reach = np.zeros((max(1, max_hops), E), dtype=np.uint8)
+    if max_hops <= 0:
+        return reach
+    front = np.empty(E, dtype=np.int32)
+    next_front = np.empty(E, dtype=np.int32)
+    f_len = 0
+
+    deg_a = rev_acc_deg[anchor]
+    for j in range(deg_a):
+        u = rev_acc_nbrs[anchor, j]
+        if u == anchor:
+            continue
+        if post_anchor < 0 or _turn_ok_coords_njit(coords, u, anchor, post_anchor, cos_min):
+            eid = _find_edge_id_njit(acc_nbrs, acc_deg, acc_edge_id, u, anchor)
+            if eid >= 0 and reach[0, eid] == 0:
+                reach[0, eid] = 1
+                front[f_len] = eid
+                f_len += 1
+
+    for rem in range(1, max_hops):
+        nf_len = 0
+        for idx in range(f_len):
+            e_next = front[idx]
+            v = edge_src[e_next]
+            w = edge_dst[e_next]
+            deg_v = rev_acc_deg[v]
+            for j in range(deg_v):
+                u = rev_acc_nbrs[v, j]
+                if dist_arr[u] > rem + 1:
+                    continue
+                if _turn_ok_coords_njit(coords, u, v, w, cos_min):
+                    eid_uv = _find_edge_id_njit(acc_nbrs, acc_deg, acc_edge_id, u, v)
+                    if eid_uv >= 0 and reach[rem, eid_uv] == 0:
+                        reach[rem, eid_uv] = 1
+                        next_front[nf_len] = eid_uv
+                        nf_len += 1
+        f_len = nf_len
+        for idx in range(f_len):
+            front[idx] = next_front[idx]
+    return reach

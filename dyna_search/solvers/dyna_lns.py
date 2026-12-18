@@ -301,7 +301,13 @@ def solve_dyna_lns(
     else:
         classical_pol = None
 
-    est_op_dt: Dict[int, float] = {OP_LOCAL_FBA: 0.005, OP_SINGLE_DP: 0.03, OP_COUPLED_PAIR: 0.05, OP_ESCAPE: 0.06}
+    dt_per_dp = max(warmstart_s / max(inst.num_agents, 1), 0.005)
+    est_op_dt: Dict[int, float] = {
+        OP_LOCAL_FBA: max(0.004, 0.4 * dt_per_dp),
+        OP_SINGLE_DP: 1.35 * dt_per_dp,
+        OP_COUPLED_PAIR: 2.5 * dt_per_dp,
+        OP_ESCAPE: (inst.num_agents + 1.5) * dt_per_dp,
+    }
     op_counts: Dict[int, int] = {0: 0, 1: 0, 2: 0, 3: 0}
     op_accepts: Dict[int, int] = {0: 0, 1: 0, 2: 0, 3: 0}
     history: List[float] = [warmstart_cos]
@@ -474,12 +480,12 @@ def solve_dyna_lns(
                 current_plan = cand_plan
                 sync_accepted_window(inst, current_plan, dirty_win[0], dirty_win[1], ws)
                 plan_ver += 1
-                stag_cnt += 1
+                stag_cnt = 0 if op_id == OP_ESCAPE else (stag_cnt + 1)
                 op_accepts[op_id] = op_accepts.get(op_id, 0) + 1
             else:
-                stag_cnt += 1
+                stag_cnt = 0 if op_id == OP_ESCAPE else (stag_cnt + 1)
         else:
-            stag_cnt += 1
+            stag_cnt = 0 if op_id == OP_ESCAPE else (stag_cnt + 1)
 
         if outcome_code != 3:
             agent_last_imp += 1

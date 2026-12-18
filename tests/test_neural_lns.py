@@ -294,3 +294,39 @@ def test_adaptive_alns_ropke_pisinger_and_budget_stats() -> None:
         assert "budget_overrun_s" in metrics
         assert "last_accept_s" in metrics
         assert sum(metrics["op_counts"].values()) == metrics["macro_steps"]
+
+
+def test_numba_bounded_turn_reach_matches_python_reference() -> None:
+    """Verify Numba bounded_turn_reach_njit matches _bounded_turn_reachable element-for-element."""
+    from dyna_search.solvers._numba_kernels import bounded_bfs_dist_njit, bounded_turn_reach_njit
+    from dyna_search.solvers.absrr import _bounded_bfs_distances, _bounded_turn_reachable
+
+    inst = generate_ma_ospv_instance(
+        grid_h=16, grid_w=16, horizon=16, num_agents=2,
+        alpha=2.2, nu=3.5, effort_budget=2, max_turn_deg=60.0, seed=940,
+    )
+    tbl = inst.type_tables[0]
+    coords64 = inst.coords().astype(np.float64)
+    anchor = int(inst.agents[0].start_cell)
+    post_anchor = int(tbl.acc_nbrs[anchor, 0])
+    if post_anchor == anchor:
+        post_anchor = int(tbl.acc_nbrs[anchor, min(1, int(tbl.acc_deg[anchor]) - 1)])
+    max_hops = 6
+    cos_min = float(np.cos(np.deg2rad(60.0))) - 1e-6
+
+    ref_dist = _bounded_bfs_distances(tbl.rev_acc_nbrs, tbl.rev_acc_deg, anchor, max_hops)
+    ref_layers = _bounded_turn_reachable(
+        tbl, coords64, ref_dist, anchor, post_anchor, max_hops, cos_min
+    )
+    nb_dist = bounded_bfs_dist_njit(tbl.rev_acc_nbrs, tbl.rev_acc_deg, anchor, max_hops)
+    nb_reach = bounded_turn_reach_njit(
+        len(tbl.edge_src), max_hops, anchor, post_anchor, cos_min, coords64, nb_dist,
+        tbl.acc_nbrs, tbl.acc_deg, tbl.acc_edge_id,
+        tbl.rev_acc_nbrs, tbl.rev_acc_deg, tbl.edge_src, tbl.edge_dst,
+    )
+    for rem in range(max_hops):
+        nb_pairs = {
+            (int(tbl.edge_src[e]), int(tbl.edge_dst[e]))
+            for e in np.nonzero(nb_reach[rem])[0]
+        }
+        assert nb_pairs == ref_layers[rem], f"Mismatch at layer rem={rem}"
