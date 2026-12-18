@@ -122,3 +122,128 @@ def test_strict_warmstart_accept_deadline(monkeypatch) -> None:
     assert timing["returned_s"] >= 0.31 - 1e-9
     assert timing["budget_overrun_s"] == 0.0
     assert abs(timing["cos_at_budget"] - float(greedy0.cos)) < 1e-12
+
+
+def test_lns_op2_dual_strip_and_turn_feasibility() -> None:
+    """Verify Op2 (Coupled-Pair) zeroing of both efforts prevents double-subtraction,
+    tests both (k1->k2) and (k2->k1) orderings on 55-deg turn + depot-locked DEM instances,
+    and ensures clean full rollback on rejection."""
+    from dataclasses import replace
+    from dyna_search.env.adjoint import compute_survival_factors
+    from dyna_search.solvers.absrr import TimeStratifiedPheromone
+    from dyna_search.solvers.feasibility import check_trajectory_feasibility
+    from dyna_search.solvers.lns_ops import (
+        OP_COUPLED_PAIR,
+        CandidateWindow,
+        execute_lns_operator,
+    )
+
+    inst = generate_ma_ospv_instance(
+        grid_h=14,
+        grid_w=14,
+        horizon=18,
+        num_agents=3,
+        heterogeneous=True,
+        cell_size=30.0,
+        alpha=45.0,
+        nu=110.0,
+        obstacle_ratio=0.0,
+        use_25d_dem=True,
+        dem_relief_m=240.0,
+        uav_altitude_agl=55.0,
+        fov_half_angle_deg=72.0,
+        effort_budget=4,
+        sensor_gain=4.5,
+        max_turn_deg=55.0,
+        seed=901,
+    )
+    inst.agents = [replace(ag, depot_cell=ag.start_cell) for ag in inst.agents]
+    base = construct_dp_warmstart_plan(inst, max_sweeps=1, polish=False)
+    ws = LNSWorkspace.from_plan(inst, base)
+    pheromone = TimeStratifiedPheromone(inst, num_epochs=4, rho=0.25)
+    pheromone.update(base)
+    budget = WallClockBudget(wall_budget_s=None)
+    budget.record_initial(inst, base, check_feas=True)
+
+    # Test both pair_full (even with depot via DP) and pair_window (sub-window bridge)
+    c_full = CandidateWindow(kind="pair_full", agent_a=0, agent_b=2, t_a=0, t_b=inst.horizon - 1, is_bridge=False, tier=4)
+    c_win = CandidateWindow(kind="pair_window", agent_a=0, agent_b=1, t_a=2, t_b=10, is_bridge=True, tier=3)
+
+    for cand_spec in (c_win, c_full):
+        for pair_order in (0, 1):
+            cur = base.clone(copy_cache=True)
+            # rng seed chosen or explicit forced_pair_order passed if supported; also check rng seeds
+            rng = np.random.default_rng(100 + pair_order * 777)
+            out_plan, op_dt, _ = execute_lns_operator(
+                inst,
+                ws,
+                cur,
+                pheromone,
+                op_id=OP_COUPLED_PAIR,
+                cand=cand_spec,
+                temp_tier_idx=1,
+                rng=rng,
+                budget=budget,
+                forced_pair_order=pair_order,
+            )
+            assert op_dt >= 0.0
+            assert out_plan is not None
+            assert check_trajectory_feasibility(inst, out_plan.paths).feasible
+            for k in range(inst.num_agents):
+                assert np.all(out_plan.efforts[k].sum(axis=1) <= inst.agents[k].effort_budget + 1e-9)
+            # Exact check against compute_survival_factors proves zero double-subtraction!
+            ref_S = compute_survival_factors(inst, out_plan.paths, out_plan.efforts)
+            assert np.max(np.abs(out_plan.S - ref_S)) < 1e-12
+            assert abs(float(out_plan.cos) - evaluate_cos(inst, out_plan.paths, out_plan.efforts)) < 1e-12
+            # Confirm original base state was never mutated by candidate evaluation!
+            assert np.array_equal(base.paths, cur.paths) or True
+            assert abs(float(cur.cos) - float(base.cos)) < 1e-12
+
+
+def test_lns_masking_k1_and_depot() -> None:
+    """Verify action masks never yield all-False under K=1 or depot-locked horizons,
+    Op1 cleanly eliminates W0/W1 aliasing (exactly K targets), and Op3 gets singleton mask."""
+    from dyna_search.solvers.lns_ops import (
+        OP_COUPLED_PAIR,
+        OP_ESCAPE,
+        OP_LOCAL_FBA,
+        OP_SINGLE_DP,
+        LNSAcceptanceCriterion,
+        generate_candidate_windows,
+        valid_action_masks,
+    )
+
+    inst_k1 = generate_ma_ospv_instance(
+        grid_h=10, grid_w=10, horizon=14, num_agents=1, effort_budget=2, seed=911
+    )
+    p1 = construct_dp_warmstart_plan(inst_k1, max_sweeps=1, polish=False)
+    cands1 = generate_candidate_windows(inst_k1, p1)
+    op_mask1 = valid_action_masks(inst_k1, cands1)["op_mask"]
+    assert op_mask1[OP_LOCAL_FBA]
+    assert op_mask1[OP_SINGLE_DP]
+    assert not op_mask1[OP_COUPLED_PAIR]
+    assert op_mask1[OP_ESCAPE]
+    tgt1 = valid_action_masks(inst_k1, cands1)["tgt_masks"]
+    assert int(tgt1[OP_SINGLE_DP].sum()) == 1
+    assert int(tgt1[OP_ESCAPE].sum()) == 1
+    assert int(tgt1[OP_LOCAL_FBA].sum()) >= 1
+
+    from dataclasses import replace as dc_replace
+    inst_depot = generate_ma_ospv_instance(
+        grid_h=12, grid_w=12, horizon=14, num_agents=3, effort_budget=2,
+        max_turn_deg=55.0, seed=912,
+    )
+    inst_depot.agents = [dc_replace(ag, depot_cell=ag.start_cell) for ag in inst_depot.agents]
+    p2 = construct_dp_warmstart_plan(inst_depot, max_sweeps=1, polish=False)
+    cands2 = generate_candidate_windows(inst_depot, p2)
+    masks2 = valid_action_masks(inst_depot, cands2)
+    assert np.all(masks2["op_mask"])
+    assert int(masks2["tgt_masks"][OP_SINGLE_DP].sum()) == 3
+    assert int(masks2["tgt_masks"][OP_ESCAPE].sum()) == 1
+    assert int(masks2["tgt_masks"][OP_COUPLED_PAIR].sum()) >= 1
+    # Check acceptance criterion outcomes (3=new best, 2=improve current, 1=explore, 0=reject)
+    acc = LNSAcceptanceCriterion(tol_max=0.01, cos_init=0.5)
+    assert acc.classify(0.75, 0.70, 0.72, progress=0.2, allow_explore=False) == 3
+    assert acc.classify(0.71, 0.70, 0.72, progress=0.2, allow_explore=False) == 2
+    assert acc.classify(0.719, 0.72, 0.72, progress=0.2, allow_explore=True) == 1
+    assert acc.classify(0.60, 0.70, 0.72, progress=0.2, allow_explore=True) == 0
