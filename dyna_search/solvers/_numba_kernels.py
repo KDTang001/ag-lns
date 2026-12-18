@@ -1214,3 +1214,115 @@ def solve_node_dp_weighted_njit(
         cur = p if p >= 0 else start_cell
     path_out[0] = start_cell
     return path_out
+
+
+@njit(cache=True)
+def retreat_window_q_njit(
+    t_a: int,
+    t_b: int,
+    discount: float,
+    c_weights: np.ndarray,
+    mt_indptr: np.ndarray,
+    mt_indices: np.ndarray,
+    mt_data: np.ndarray,
+    S: np.ndarray,
+    q: np.ndarray,
+) -> None:
+    """Retreat exact backward adjoint q[t_b-1 .. t_a] from invariant q[t_b]."""
+    for t in range(t_b, t_a, -1):
+        if discount == 1.0:
+            csr_matvec_prod_into(mt_indptr, mt_indices, mt_data, S[t], q[t], q[t - 1])
+        else:
+            retreat_q_discounted_into(
+                mt_indptr, mt_indices, mt_data,
+                S[t], q[t], c_weights[t], c_weights[t - 1], q[t - 1],
+            )
+
+
+@njit(cache=True)
+def eval_window_exact_cos_njit(
+    t_a: int,
+    t_b: int,
+    discount: float,
+    c_weights: np.ndarray,
+    prefix_cos_ta: float,
+    m_indptr: np.ndarray,
+    m_indices: np.ndarray,
+    m_data: np.ndarray,
+    S: np.ndarray,
+    b: np.ndarray,
+    q: np.ndarray,
+) -> float:
+    """Sync b[t_a..t_b] forward and evaluate exact global horizon-T COS using invariant q[t_b]."""
+    N = b.shape[1]
+    for t in range(t_a, t_b):
+        csr_matvec_prod_into(m_indptr, m_indices, m_data, S[t], b[t], b[t + 1])
+
+    if discount == 1.0:
+        surv = 0.0
+        for r in range(N):
+            surv += S[t_b, r] * b[t_b, r] * q[t_b, r]
+        return 1.0 - surv
+
+    acc = prefix_cos_ta
+    for t in range(t_a, t_b + 1):
+        ct = c_weights[t]
+        step_sum = 0.0
+        for r in range(N):
+            step_sum += (1.0 - S[t, r]) * b[t, r]
+        acc += ct * step_sum
+    ct_b = c_weights[t_b]
+    fut_acc = 0.0
+    for r in range(N):
+        fut_acc += S[t_b, r] * b[t_b, r] * (ct_b - q[t_b, r])
+    return acc + fut_acc
+
+
+@njit(cache=True)
+def sync_full_cache_from_window_njit(
+    t_a: int,
+    t_b: int,
+    T: int,
+    discount: float,
+    c_weights: np.ndarray,
+    use_adjoint_q: bool,
+    m_indptr: np.ndarray,
+    m_indices: np.ndarray,
+    m_data: np.ndarray,
+    mt_indptr: np.ndarray,
+    mt_indices: np.ndarray,
+    mt_data: np.ndarray,
+    S: np.ndarray,
+    b: np.ndarray,
+    q: np.ndarray,
+    prefix_cos: np.ndarray,
+) -> float:
+    """Sync b[t_a..T-1], q[t_b..0], and prefix_cos[t_a+1..T] after accepting window [t_a, t_b]."""
+    N = b.shape[1]
+    for t in range(t_a, T - 1):
+        csr_matvec_prod_into(m_indptr, m_indices, m_data, S[t], b[t], b[t + 1])
+
+    if use_adjoint_q:
+        for t in range(t_b, 0, -1):
+            if discount == 1.0:
+                csr_matvec_prod_into(mt_indptr, mt_indices, mt_data, S[t], q[t], q[t - 1])
+            else:
+                retreat_q_discounted_into(
+                    mt_indptr, mt_indices, mt_data,
+                    S[t], q[t], c_weights[t], c_weights[t - 1], q[t - 1],
+                )
+
+    prefix_cos[0] = 0.0
+    for t in range(t_a, T):
+        ct = c_weights[t]
+        step_sum = 0.0
+        for r in range(N):
+            step_sum += (1.0 - S[t, r]) * b[t, r]
+        prefix_cos[t + 1] = prefix_cos[t] + ct * step_sum
+
+    if discount == 1.0:
+        rem = 0.0
+        for r in range(N):
+            rem += S[T - 1, r] * b[T - 1, r]
+        return 1.0 - rem
+    return prefix_cos[T]

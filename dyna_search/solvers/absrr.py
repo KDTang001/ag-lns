@@ -39,14 +39,17 @@ from ._numba_kernels import (
     build_turn_succ_njit,
     compute_edge_max_horizon_njit,
     csr_matvec_prod_into,
+    eval_window_exact_cos_njit,
     fba_bsrr_window_njit,
     optimal_effort_discrete_njit,
     optimal_effort_continuous_njit,
     precompute_agent_step_rewards_fast_njit,
     retreat_q_discounted_into,
+    retreat_window_q_njit,
     score_fov_neighbors_njit,
     solve_node_dp_weighted_njit,
     solve_turn_dp_active_njit,
+    sync_full_cache_from_window_njit,
     uniform_effort_discrete_njit,
 )
 from .feasibility import check_trajectory_feasibility
@@ -104,6 +107,9 @@ class WallClockBudget:
         self.best: Optional[PlanState] = None
         self.last_accept_dt: float = 0.0
         self.best_is_strictly_within_budget: bool = True
+        self.cos_at_budget: float = 0.0
+        self.returned_dt: float = 0.0
+        self.budget_overrun_s: float = 0.0
 
     def elapsed(self) -> float:
         return time.perf_counter() - self.t_start
@@ -132,6 +138,7 @@ class WallClockBudget:
         self.best = snap
         self.last_accept_dt = dt
         self.best_is_strictly_within_budget = (self.deadline is None) or (now <= self.deadline)
+        self.cos_at_budget = float(snap.cos)
         if self.anytime_log is not None:
             if not self.anytime_log or float(snap.cos) > self.anytime_log[-1][1] + 1e-12:
                 t_log = max(dt, self.anytime_log[-1][0] if self.anytime_log else 0.0)
@@ -145,14 +152,21 @@ class WallClockBudget:
         check_feas: bool = True,
         tol: float = 1e-12,
         clone: bool = True,
+        accept_deadline: Optional[float] = None,
     ) -> bool:
-        """Accept cand strictly iff timestamp <= deadline, feasible, and strictly improves best.cos."""
+        """Accept cand strictly iff timestamp <= min(deadline, accept_deadline), feasible, and improves best.cos."""
         if cand is None:
             return False
         if self.best is None:
             return self.record_initial(inst, cand, check_feas=check_feas)
         now = time.perf_counter()
-        if self.deadline is not None and now > self.deadline:
+        if accept_deadline is not None and self.deadline is not None:
+            eff_dl: Optional[float] = min(float(self.deadline), float(accept_deadline))
+        elif accept_deadline is not None:
+            eff_dl = float(accept_deadline)
+        else:
+            eff_dl = self.deadline
+        if eff_dl is not None and now > eff_dl:
             return False
         if float(cand.cos) <= float(self.best.cos) + tol:
             return False
@@ -162,10 +176,29 @@ class WallClockBudget:
         dt = max(0.0, now - self.t_start)
         self.best = cand.clone(copy_cache=True) if clone else cand
         self.last_accept_dt = dt
+        if self.deadline is None or now <= self.deadline:
+            self.cos_at_budget = float(self.best.cos)
         if self.anytime_log is not None:
             t_log = max(dt, self.anytime_log[-1][0] if self.anytime_log else 0.0)
             self.anytime_log.append((t_log, float(self.best.cos)))
         return True
+
+    def finalize_timing(self) -> Dict[str, float]:
+        """Snapshot final wall-clock usage, strict pre-deadline COS, and overrun."""
+        now = time.perf_counter()
+        self.returned_dt = max(0.0, now - self.t_start)
+        if self.deadline is not None:
+            self.budget_overrun_s = max(0.0, now - self.deadline)
+        else:
+            self.budget_overrun_s = 0.0
+        best_c = float(self.best.cos) if self.best is not None else 0.0
+        return {
+            "cos_at_budget": float(self.cos_at_budget if self.best is not None else 0.0),
+            "cos_final": best_c,
+            "last_accept_s": float(self.last_accept_dt),
+            "returned_s": float(self.returned_dt),
+            "budget_overrun_s": float(self.budget_overrun_s),
+        }
 
 
 def populate_cache(inst: SparseSearchInstance, plan: PlanState) -> PlanState:
@@ -197,6 +230,190 @@ def populate_cache(inst: SparseSearchInstance, plan: PlanState) -> PlanState:
     plan.b = b
     plan.q = q
     plan.cos = cos
+    return plan
+
+
+@dataclass
+class LNSWorkspace:
+    """Preallocated workspace and prefix-COS cache for fast incremental LNS window search."""
+
+    T: int
+    K: int
+    N: int
+    prefix_cos: np.ndarray  # (T + 1,) float64
+    eff_pad: np.ndarray     # (K, T, max_V) float64
+
+    @classmethod
+    def from_plan(cls, inst: SparseSearchInstance, plan: PlanState) -> "LNSWorkspace":
+        if plan.b is None or plan.q is None or plan.S is None:
+            populate_cache(inst, plan)
+        T, K, N = inst.horizon, inst.num_agents, inst.num_cells
+        max_V = max((int(inst.agent_tables(k).vis_nbrs.shape[1]) for k in range(K)), default=1)
+        ws = cls(
+            T=T,
+            K=K,
+            N=N,
+            prefix_cos=np.zeros(T + 1, dtype=np.float64),
+            eff_pad=np.zeros((K, T, max_V), dtype=np.float64),
+        )
+        ws.sync_prefix_cos(inst, plan, start_t=0)
+        return ws
+
+    def sync_prefix_cos(self, inst: SparseSearchInstance, plan: PlanState, start_t: int = 0) -> None:
+        assert plan.S is not None and plan.b is not None
+        t0 = max(0, int(start_t))
+        if t0 == 0:
+            self.prefix_cos[0] = 0.0
+        c_weights = inst.step_weights()
+        for t in range(t0, self.T):
+            step_cap = float(c_weights[t]) * float(np.dot(1.0 - plan.S[t], plan.b[t]))
+            self.prefix_cos[t + 1] = self.prefix_cos[t] + step_cap
+
+    def snapshot_window(self, plan: PlanState, t_a: int, t_b: int) -> Tuple:
+        assert plan.neg_log_S is not None and plan.S is not None and plan.b is not None and plan.q is not None
+        return (
+            int(t_a),
+            int(t_b),
+            float(plan.cos),
+            plan.paths[:, t_a : t_b + 1].copy(),
+            [e[t_a : t_b + 1].copy() for e in plan.efforts],
+            plan.neg_log_S[t_a : t_b + 1].copy(),
+            plan.S[t_a : t_b + 1].copy(),
+            plan.b[t_a : t_b + 1].copy(),
+            plan.q[t_a : t_b + 1].copy(),
+        )
+
+    def restore_window(self, plan: PlanState, snap: Tuple) -> None:
+        assert plan.neg_log_S is not None and plan.S is not None and plan.b is not None and plan.q is not None
+        t_a, t_b, cos_val, p_sl, e_sl, nl_sl, s_sl, b_sl, q_sl = snap
+        plan.paths[:, t_a : t_b + 1] = p_sl
+        for k, ek in enumerate(e_sl):
+            plan.efforts[k][t_a : t_b + 1] = ek
+        plan.neg_log_S[t_a : t_b + 1] = nl_sl
+        plan.S[t_a : t_b + 1] = s_sl
+        plan.b[t_a : t_b + 1] = b_sl
+        plan.q[t_a : t_b + 1] = q_sl
+        plan.cos = float(cos_val)
+
+
+def retreat_window_q(
+    inst: SparseSearchInstance,
+    plan: PlanState,
+    t_a: int,
+    t_b: int,
+    use_adjoint_q: bool = True,
+) -> None:
+    """Retreat exact backward adjoint q[t_b-1 .. t_a] from invariant q[t_b] after modifying S in (t_a, t_b]."""
+    if not use_adjoint_q or t_b <= t_a:
+        return
+    assert plan.S is not None and plan.q is not None
+    if HAS_NUMBA:
+        pk = inst.numba_pack()
+        retreat_window_q_njit(
+            int(t_a), int(t_b), float(inst.discount), pk["c_weights"],
+            pk["mt_indptr"], pk["mt_indices"], pk["mt_data"], plan.S, plan.q,
+        )
+    else:
+        MT = inst.MT_csr
+        c_weights = inst.step_weights() if inst.discount != 1.0 else None
+        for t in range(int(t_b), int(t_a), -1):
+            if inst.discount == 1.0:
+                plan.q[t - 1] = MT.dot(plan.S[t] * plan.q[t])
+            else:
+                ct = float(c_weights[t])
+                u = ct * (1.0 - plan.S[t]) + plan.S[t] * (ct - plan.q[t])
+                plan.q[t - 1] = float(c_weights[t - 1]) - MT.dot(u)
+
+
+def eval_window_cos(
+    inst: SparseSearchInstance,
+    plan: PlanState,
+    t_a: int,
+    t_b: int,
+    ws: Optional[LNSWorkspace] = None,
+) -> float:
+    """Sync b[t_a..t_b] forward and evaluate exact global COS using invariant q[t_b] (and prefix_cos[t_a])."""
+    assert plan.S is not None and plan.b is not None and plan.q is not None
+    t_a_i = max(0, int(t_a))
+    t_b_i = min(inst.horizon - 1, int(t_b))
+    prefix_ta = float(ws.prefix_cos[t_a_i]) if ws is not None else 0.0
+    if ws is None and inst.discount != 1.0 and t_a_i > 0:
+        c_w = inst.step_weights()
+        prefix_ta = float(np.dot(c_w[:t_a_i], ((1.0 - plan.S[:t_a_i]) * plan.b[:t_a_i]).sum(axis=1)))
+
+    if HAS_NUMBA:
+        pk = inst.numba_pack()
+        cos_val = float(
+            eval_window_exact_cos_njit(
+                t_a_i, t_b_i, float(inst.discount), pk["c_weights"], prefix_ta,
+                pk["m_indptr"], pk["m_indices"], pk["m_data"], plan.S, plan.b, plan.q,
+            )
+        )
+    else:
+        M = inst.M_csr
+        for t in range(t_a_i, t_b_i):
+            plan.b[t + 1] = M.dot(plan.S[t] * plan.b[t])
+        if inst.discount == 1.0:
+            cos_val = float(1.0 - np.dot(plan.S[t_b_i] * plan.b[t_b_i], plan.q[t_b_i]))
+        else:
+            c_w = inst.step_weights()
+            acc = prefix_ta
+            for t in range(t_a_i, t_b_i + 1):
+                acc += float(c_w[t]) * float(np.dot(1.0 - plan.S[t], plan.b[t]))
+            acc += float(np.dot(plan.S[t_b_i] * plan.b[t_b_i], float(c_w[t_b_i]) - plan.q[t_b_i]))
+            cos_val = float(acc)
+    plan.cos = cos_val
+    return cos_val
+
+
+def sync_accepted_window(
+    inst: SparseSearchInstance,
+    plan: PlanState,
+    t_a: int,
+    t_b: int,
+    ws: Optional[LNSWorkspace] = None,
+    use_adjoint_q: bool = True,
+) -> PlanState:
+    """Propagate b[t_a..T-1], q[t_b..0], and prefix_cos[t_a+1..T] after accepting window [t_a, t_b]."""
+    assert plan.S is not None and plan.b is not None and plan.q is not None
+    t_a_i = max(0, int(t_a))
+    t_b_i = min(inst.horizon - 1, int(t_b))
+    T = inst.horizon
+    pref = ws.prefix_cos if ws is not None else np.zeros(T + 1, dtype=np.float64)
+    if HAS_NUMBA:
+        pk = inst.numba_pack()
+        cos_val = float(
+            sync_full_cache_from_window_njit(
+                t_a_i, t_b_i, T, float(inst.discount), pk["c_weights"], bool(use_adjoint_q),
+                pk["m_indptr"], pk["m_indices"], pk["m_data"],
+                pk["mt_indptr"], pk["mt_indices"], pk["mt_data"],
+                plan.S, plan.b, plan.q, pref,
+            )
+        )
+    else:
+        M = inst.M_csr
+        MT = inst.MT_csr
+        for t in range(t_a_i, T - 1):
+            plan.b[t + 1] = M.dot(plan.S[t] * plan.b[t])
+        c_w = inst.step_weights()
+        if use_adjoint_q:
+            for t in range(t_b_i, 0, -1):
+                if inst.discount == 1.0:
+                    plan.q[t - 1] = MT.dot(plan.S[t] * plan.q[t])
+                else:
+                    ct = float(c_w[t])
+                    u = ct * (1.0 - plan.S[t]) + plan.S[t] * (ct - plan.q[t])
+                    plan.q[t - 1] = float(c_w[t - 1]) - MT.dot(u)
+        if t_a_i == 0:
+            pref[0] = 0.0
+        for t in range(t_a_i, T):
+            pref[t + 1] = pref[t] + float(c_w[t]) * float(np.dot(1.0 - plan.S[t], plan.b[t]))
+        cos_val = (
+            float(1.0 - (plan.S[-1] * plan.b[-1]).sum())
+            if inst.discount == 1.0
+            else float(pref[T])
+        )
+    plan.cos = cos_val
     return plan
 
 
@@ -765,6 +982,7 @@ def fba_bsrr_window(
     rng: Optional[np.random.Generator] = None,
     use_numba: bool = True,
     deadline: Optional[float] = None,
+    ws: Optional[LNSWorkspace] = None,
 ) -> Tuple[PlanState, int]:
     """Forward-Backward Alternating Exact Sweep Scope-Restricted Repair (FBA-BSRR).
 
@@ -793,10 +1011,17 @@ def fba_bsrr_window(
         pk = inst.numba_pack()
         K = inst.num_agents
         max_V = pk["max_V"]
-        eff_pad = np.zeros((K, T, max_V), dtype=np.float64)
-        for k in range(K):
-            ek = plan.efforts[k]
-            eff_pad[k, :, : ek.shape[1]] = ek
+        if ws is not None:
+            eff_pad = ws.eff_pad
+            eff_pad[:, t_a : t_b + 1, :] = 0.0
+            for k in agent_ids:
+                ek = plan.efforts[k]
+                eff_pad[k, t_a : t_b + 1, : ek.shape[1]] = ek[t_a : t_b + 1]
+        else:
+            eff_pad = np.zeros((K, T, max_V), dtype=np.float64)
+            for k in range(K):
+                ek = plan.efforts[k]
+                eff_pad[k, :, : ek.shape[1]] = ek
 
         act_arr = np.asarray(agent_ids, dtype=np.int32)
         use_turn_limit = inst.max_turn_deg is not None
@@ -830,9 +1055,10 @@ def fba_bsrr_window(
                 else:
                     break
             if modified_any:
-                for k in range(K):
+                write_ks = agent_ids if ws is not None else range(K)
+                for k in write_ks:
                     dv_k = plan.efforts[k].shape[1]
-                    plan.efforts[k][:, :] = eff_pad[k, :, :dv_k]
+                    plan.efforts[k][t_a : t_b + 1, :] = eff_pad[k, t_a : t_b + 1, :dv_k]
             return plan, int(total_moves)
 
         if rng is not None and len(act_arr) > 1:
@@ -853,9 +1079,10 @@ def fba_bsrr_window(
         )
         plan.cos = float(new_cos)
         if total_moves > 0:
-            for k in range(K):
+            write_ks = agent_ids if ws is not None else range(K)
+            for k in write_ks:
                 dv_k = plan.efforts[k].shape[1]
-                plan.efforts[k][:, :] = eff_pad[k, :, :dv_k]
+                plan.efforts[k][t_a : t_b + 1, :] = eff_pad[k, t_a : t_b + 1, :dv_k]
         return plan, int(total_moves)
 
     M = inst.M_csr
@@ -1725,8 +1952,10 @@ def construct_dp_warmstart_plan(
                 use_adjoint_q=use_adjoint_q,
             )
             if cand is not None:
+                if eff_dl is not None and time.perf_counter() > eff_dl:
+                    break
                 if cand.cos > budget.best.cos + 1e-12:
-                    if budget.try_accept(inst, cand, check_feas=True, clone=False):
+                    if budget.try_accept(inst, cand, check_feas=True, clone=False, accept_deadline=eff_dl):
                         improved = True
                 elif polish and (eff_dl is None or time.perf_counter() < eff_dl):
                     for _ps in range(2):
@@ -1746,7 +1975,7 @@ def construct_dp_warmstart_plan(
                             rng=rng,
                             deadline=eff_dl,
                         )
-                        if budget.try_accept(inst, cand, check_feas=True, clone=True):
+                        if budget.try_accept(inst, cand, check_feas=True, clone=True, accept_deadline=eff_dl):
                             improved = True
                         if mv_k == 0 or cand.cos <= prev_c_k + 1e-12:
                             break
@@ -1771,9 +2000,9 @@ def construct_dp_warmstart_plan(
                 )
                 if mv == 0 or work_p.cos <= prev_c + 1e-12:
                     break
-                if budget.try_accept(inst, work_p, check_feas=True, clone=True):
+                if budget.try_accept(inst, work_p, check_feas=True, clone=True, accept_deadline=eff_dl):
                     improved = True
-                elif budget.expired():
+                elif (eff_dl is not None and time.perf_counter() >= eff_dl) or budget.expired():
                     break
         if not improved:
             break
