@@ -1,0 +1,557 @@
+"""Unified Decoupled LNS Search Engine for Adaptive-ALNS, Heuristic-ALNS, Random-LNS,
+and Neural/MLP LNS Controllers (`DyNA-LNS`).
+
+Shares identical candidate windows, Op0-Op3 operators, feasibility validation,
+warmstart depth, and two-state acceptance rule across all controllers.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import time
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+import numpy as np
+
+from ..env.instance import SparseSearchInstance
+from .absrr import (
+    LNSWorkspace,
+    PlanState,
+    TimeStratifiedPheromone,
+    WallClockBudget,
+    construct_dp_warmstart_plan,
+    populate_cache,
+    sync_accepted_window,
+)
+from .feasibility import check_trajectory_feasibility
+from .lns_ops import (
+    NUM_LNS_OPS,
+    NUM_TEMP_TIERS,
+    OP_COUPLED_PAIR,
+    OP_ESCAPE,
+    OP_LOCAL_FBA,
+    OP_NAMES,
+    OP_SINGLE_DP,
+    CandidateWindow,
+    LNSAcceptanceCriterion,
+    execute_lns_operator,
+    generate_candidate_windows,
+    valid_action_masks,
+)
+
+
+@dataclass
+class ALNSConfig:
+    """Ropke & Pisinger (2006) Adaptive Large Neighborhood Search parameters."""
+
+    seg_len: int = 8
+    rho: float = 0.2
+    scores: Tuple[float, float, float, float] = (10.0, 5.0, 1.0, 0.0)  # best, cur_imp, explore, reject
+    p_min: float = 0.03
+    stag_escape_thresh: int = 3
+    weight_min: float = 0.05
+
+
+def _floor_probs(weights: np.ndarray, mask: np.ndarray, p_min: float, total_mass: float = 1.0) -> np.ndarray:
+    out = np.zeros_like(weights, dtype=np.float64)
+    idx = np.nonzero(mask)[0]
+    if len(idx) == 0:
+        return out
+    m = len(idx)
+    eff_min = min(float(p_min), float(total_mass) / max(m, 1))
+    rem = max(0.0, float(total_mass) - m * eff_min)
+    w_act = np.maximum(weights[idx].astype(np.float64), 1e-8)
+    out[idx] = eff_min + rem * (w_act / float(w_act.sum()))
+    return out
+
+
+class AdaptiveALNSPolicy:
+    """Ropke-Pisinger adaptive roulette-wheel operator, window-tier, and exploration selector."""
+
+    def __init__(self, cfg: Optional[ALNSConfig] = None) -> None:
+        self.cfg = cfg if cfg is not None else ALNSConfig()
+        self.op_weights = np.ones(NUM_LNS_OPS, dtype=np.float64)
+        self.tier_weights = np.ones(6, dtype=np.float64)
+        self.temp_weights = np.ones(NUM_TEMP_TIERS, dtype=np.float64)
+
+        self._seg_steps = 0
+        self._op_sc = np.zeros(NUM_LNS_OPS, dtype=np.float64)
+        self._op_cnt = np.zeros(NUM_LNS_OPS, dtype=np.int64)
+        self._tier_sc = np.zeros(6, dtype=np.float64)
+        self._tier_cnt = np.zeros(6, dtype=np.int64)
+        self._temp_sc = np.zeros(NUM_TEMP_TIERS, dtype=np.float64)
+        self._temp_cnt = np.zeros(NUM_TEMP_TIERS, dtype=np.int64)
+
+    def op_probabilities(self, op_mask: np.ndarray, stag_cnt: int) -> np.ndarray:
+        mask = op_mask.astype(bool)
+        if not np.any(mask):
+            return np.zeros(NUM_LNS_OPS, dtype=np.float64)
+        # Gate Op3 to minimum floor while search is not plateaued
+        if mask[OP_ESCAPE] and int(stag_cnt) < int(self.cfg.stag_escape_thresh):
+            non_esc = mask.copy()
+            non_esc[OP_ESCAPE] = False
+            if np.any(non_esc):
+                probs = np.zeros(NUM_LNS_OPS, dtype=np.float64)
+                p_esc = float(self.cfg.p_min)
+                probs[OP_ESCAPE] = p_esc
+                probs += _floor_probs(self.op_weights, non_esc, self.cfg.p_min, total_mass=1.0 - p_esc)
+                return probs
+        return _floor_probs(self.op_weights, mask, self.cfg.p_min, total_mass=1.0)
+
+    def select_action(
+        self,
+        op_mask: np.ndarray,
+        tgt_masks: np.ndarray,
+        candidates: List[CandidateWindow],
+        stag_cnt: int,
+        rng: np.random.Generator,
+    ) -> Tuple[int, int, int]:
+        p_op = self.op_probabilities(op_mask, stag_cnt)
+        op_id = int(rng.choice(NUM_LNS_OPS, p=p_op))
+
+        valid_tgts = np.nonzero(tgt_masks[op_id])[0]
+        if len(valid_tgts) == 1:
+            tgt_idx = int(valid_tgts[0])
+        else:
+            scores = np.empty(len(valid_tgts), dtype=np.float64)
+            for j, ci in enumerate(valid_tgts):
+                c = candidates[int(ci)]
+                heuristic_prior = 0.5 + float(c.conflict_score) + float(c.residual_gap)
+                scores[j] = float(self.tier_weights[c.tier]) * max(heuristic_prior, 0.05)
+            scores /= float(scores.sum())
+            tgt_idx = int(valid_tgts[int(rng.choice(len(valid_tgts), p=scores))])
+
+        p_temp = _floor_probs(
+            self.temp_weights, np.ones(NUM_TEMP_TIERS, dtype=bool), self.cfg.p_min, total_mass=1.0
+        )
+        temp_idx = int(rng.choice(NUM_TEMP_TIERS, p=p_temp))
+        return op_id, tgt_idx, temp_idx
+
+    def record_outcome(self, op_id: int, cand_tier: int, temp_idx: int, outcome_code: int) -> None:
+        # outcome_code: 3=best, 2=current_improve, 1=explore_accept, 0=reject
+        reward_idx = {3: 0, 2: 1, 1: 2, 0: 3}.get(int(outcome_code), 3)
+        sc = float(self.cfg.scores[reward_idx])
+
+        self._op_sc[op_id] += sc
+        self._op_cnt[op_id] += 1
+        self._tier_sc[cand_tier] += sc
+        self._tier_cnt[cand_tier] += 1
+        self._temp_sc[temp_idx] += sc
+        self._temp_cnt[temp_idx] += 1
+        self._seg_steps += 1
+
+        if self._seg_steps >= int(self.cfg.seg_len):
+            rho = float(self.cfg.rho)
+            wmin = float(self.cfg.weight_min)
+            for arr_w, arr_s, arr_c in (
+                (self.op_weights, self._op_sc, self._op_cnt),
+                (self.tier_weights, self._tier_sc, self._tier_cnt),
+                (self.temp_weights, self._temp_sc, self._temp_cnt),
+            ):
+                active = arr_c > 0
+                if np.any(active):
+                    arr_w[active] = np.maximum(
+                        wmin, (1.0 - rho) * arr_w[active] + rho * (arr_s[active] / arr_c[active])
+                    )
+                arr_s.fill(0.0)
+                arr_c.fill(0)
+            self._seg_steps = 0
+
+
+class HeuristicALNSPolicy:
+    """Fixed stagnation-gated heuristic selector sharing identical operators and acceptance."""
+
+    def __init__(self, stag_escape_thresh: int = 3) -> None:
+        self.stag_escape_thresh = int(stag_escape_thresh)
+
+    def select_action(
+        self,
+        op_mask: np.ndarray,
+        tgt_masks: np.ndarray,
+        candidates: List[CandidateWindow],
+        stag_cnt: int,
+        rng: np.random.Generator,
+    ) -> Tuple[int, int, int]:
+        priors = (
+            np.array([0.42, 0.20, 0.16, 0.22], dtype=np.float64)
+            if int(stag_cnt) >= self.stag_escape_thresh
+            else np.array([0.55, 0.25, 0.17, 0.03], dtype=np.float64)
+        )
+        priors[~op_mask] = 0.0
+        s = float(priors.sum())
+        p_op = priors / s if s > 0.0 else (op_mask.astype(np.float64) / max(1, int(op_mask.sum())))
+        op_id = int(rng.choice(NUM_LNS_OPS, p=p_op))
+
+        valid_tgts = np.nonzero(tgt_masks[op_id])[0]
+        if len(valid_tgts) == 1:
+            tgt_idx = int(valid_tgts[0])
+        else:
+            scores = np.array(
+                [0.5 + candidates[int(ci)].conflict_score + candidates[int(ci)].residual_gap for ci in valid_tgts],
+                dtype=np.float64,
+            )
+            scores /= float(scores.sum())
+            tgt_idx = int(valid_tgts[int(rng.choice(len(valid_tgts), p=scores))])
+
+        p_temp = np.array([0.25, 0.50, 0.25], dtype=np.float64)
+        temp_idx = int(rng.choice(NUM_TEMP_TIERS, p=p_temp))
+        return op_id, tgt_idx, temp_idx
+
+    def record_outcome(self, op_id: int, cand_tier: int, temp_idx: int, outcome_code: int) -> None:
+        return None
+
+
+class RandomLNSPolicy:
+    """Uniform random operator & target selection (with shared stagnation gate on Op3)."""
+
+    def __init__(self, stag_escape_thresh: int = 3) -> None:
+        self.stag_escape_thresh = int(stag_escape_thresh)
+
+    def select_action(
+        self,
+        op_mask: np.ndarray,
+        tgt_masks: np.ndarray,
+        candidates: List[CandidateWindow],
+        stag_cnt: int,
+        rng: np.random.Generator,
+    ) -> Tuple[int, int, int]:
+        mask = op_mask.astype(bool)
+        if mask[OP_ESCAPE] and int(stag_cnt) < self.stag_escape_thresh:
+            non_esc = mask.copy()
+            non_esc[OP_ESCAPE] = False
+            if np.any(non_esc):
+                p_op = np.zeros(NUM_LNS_OPS, dtype=np.float64)
+                p_op[OP_ESCAPE] = 0.03
+                p_op[non_esc] = 0.97 / float(non_esc.sum())
+            else:
+                p_op = mask.astype(np.float64) / float(mask.sum())
+        else:
+            p_op = mask.astype(np.float64) / max(1.0, float(mask.sum()))
+        op_id = int(rng.choice(NUM_LNS_OPS, p=p_op))
+        valid_tgts = np.nonzero(tgt_masks[op_id])[0]
+        tgt_idx = int(valid_tgts[int(rng.integers(0, len(valid_tgts)))])
+        temp_idx = int(rng.integers(0, NUM_TEMP_TIERS))
+        return op_id, tgt_idx, temp_idx
+
+    def record_outcome(self, op_id: int, cand_tier: int, temp_idx: int, outcome_code: int) -> None:
+        return None
+
+
+def solve_dyna_lns(
+    inst: SparseSearchInstance,
+    mode: str = "adaptive_alns",
+    controller: Optional[Any] = None,
+    device: Optional[Any] = None,
+    wall_budget_s: Optional[float] = None,
+    max_macro_steps: Optional[int] = None,
+    dp_warmstart_frac: float = 0.15,
+    tol_max: float = 0.004,
+    alns_cfg: Optional[ALNSConfig] = None,
+    window_len: int = 12,
+    enabled_ops: Optional[Tuple[int, ...]] = None,
+    seed: int = 0,
+    anytime_log: Optional[List[Tuple[float, float]]] = None,
+    deterministic: bool = False,
+    record_rollout: bool = False,
+    rollout_chunk_len: int = 16,
+    reward_mode: str = "fixed_budget",
+    on_chunk_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+) -> Tuple[PlanState, List[float], Dict[str, Any]]:
+    """Run unified LNS search with shared operators, warmstart, and strict budget accounting.
+
+    Supported modes:
+      - "random_lns": uniform random operator & target selection
+      - "heuristic_alns": fixed stagnation-gated heuristic prior
+      - "adaptive_alns": Ropke & Pisinger (2006) adaptive roulette-wheel ALNS
+      - "mlp_ppo": MLPLNSController (candidate + residual summary MLP/Attention without GNN)
+      - "neural_static": NeuralLNSController evaluating GNN H_0 once at m=0
+      - "neural_dynamic": Closed-loop NeuralLNSController refreshing H_m on state changes
+    """
+    t0 = time.perf_counter()
+    budget = WallClockBudget(wall_budget_s=wall_budget_s, anytime_log=anytime_log, t_start=t0)
+    rng = np.random.default_rng(seed)
+    pheromone = TimeStratifiedPheromone(inst, num_epochs=4, rho=0.25)
+
+    dp_dl = (
+        (budget.t_start + float(dp_warmstart_frac) * float(wall_budget_s))
+        if wall_budget_s is not None
+        else None
+    )
+    best_warm = construct_dp_warmstart_plan(
+        inst,
+        max_sweeps=1,
+        polish=False,
+        dp_deadline=dp_dl,
+        rng=rng,
+        budget=budget,
+    )
+    warmstart_s = time.perf_counter() - t0
+    warmstart_cos = float(best_warm.cos)
+    pheromone.update(best_warm)
+
+    current_plan = best_warm.clone(copy_cache=True)
+    ws = LNSWorkspace.from_plan(inst, current_plan)
+    accept = LNSAcceptanceCriterion(tol_max=float(tol_max), cos_init=warmstart_cos)
+
+    if mode == "adaptive_alns":
+        classical_pol: Optional[Any] = AdaptiveALNSPolicy(alns_cfg)
+    elif mode == "heuristic_alns":
+        classical_pol = HeuristicALNSPolicy()
+    elif mode == "random_lns":
+        classical_pol = RandomLNSPolicy()
+    else:
+        classical_pol = None
+
+    est_op_dt: Dict[int, float] = {OP_LOCAL_FBA: 0.005, OP_SINGLE_DP: 0.03, OP_COUPLED_PAIR: 0.05, OP_ESCAPE: 0.06}
+    op_counts: Dict[int, int] = {0: 0, 1: 0, 2: 0, 3: 0}
+    op_accepts: Dict[int, int] = {0: 0, 1: 0, 2: 0, 3: 0}
+    history: List[float] = [warmstart_cos]
+
+    default_max = 100000 if budget.deadline is not None else 48
+    n_macros = int(max_macro_steps) if max_macro_steps is not None else default_max
+    denom_macros = max(n_macros if max_macro_steps is not None else 32, 1)
+
+    stag_cnt = 0
+    agent_last_imp = np.zeros(inst.num_agents, dtype=np.int64)
+    agent_win_ema = np.zeros(inst.num_agents, dtype=np.float64)
+    last_dt = 0.0
+
+    # Lazy Stage-4 neural hook state
+    static_cache = None
+    cached_H_list = None
+    cached_plan_ver = -1
+    plan_ver = 0
+    chunk_steps: List[Dict[str, Any]] = []
+    completed_chunks: List[Dict[str, Any]] = []
+
+    def _build_neural_state(step_idx: int) -> Tuple[Any, ...]:
+        nonlocal static_cache, cached_H_list, cached_plan_ver
+        from ..models.lns_features import (
+            build_static_lns_cache,
+            extract_candidate_vectors,
+            extract_lns_graph_features,
+        )
+
+        if static_cache is None:
+            static_cache = build_static_lns_cache(inst, num_epochs=pheromone.G)
+        progress = (
+            min(1.0, budget.elapsed() / max(float(wall_budget_s), 1e-6))
+            if wall_budget_s is not None
+            else min(1.0, step_idx / max(denom_macros, 1))
+        )
+        rem_frac = (
+            max(0.0, (budget.remaining() or 0.0) / max(float(wall_budget_s), 1e-6))
+            if wall_budget_s is not None
+            else max(0.0, 1.0 - progress)
+        )
+        cands_now = generate_candidate_windows(inst, current_plan, window_len=window_len)
+        u_cand, u_mlp, u_global = extract_candidate_vectors(
+            inst,
+            current_plan,
+            pheromone,
+            cands_now,
+            stag_cnt=stag_cnt,
+            rem_budget_frac=rem_frac,
+            last_dt=last_dt,
+            agent_last_imp=agent_last_imp,
+            agent_win_ema=agent_win_ema,
+        )
+        if mode == "mlp_ppo":
+            H_use = None
+            feats = None
+        elif mode == "neural_static":
+            if cached_H_list is None:
+                feats = extract_lns_graph_features(inst, current_plan, pheromone, static_cache)
+                cached_H_list = controller.encode_spatial(feats, device)
+                cached_plan_ver = plan_ver
+            else:
+                feats = None
+            H_use = cached_H_list
+        else:
+            if cached_H_list is None or cached_plan_ver != plan_ver:
+                feats = extract_lns_graph_features(inst, current_plan, pheromone, static_cache)
+                cached_H_list = controller.encode_spatial(feats, device)
+                cached_plan_ver = plan_ver
+            else:
+                feats = None
+            H_use = cached_H_list
+        masks_now = valid_action_masks(
+            inst, cands_now, remaining_s=budget.remaining(), est_op_dt=est_op_dt, enabled_ops=enabled_ops
+        )
+        return cands_now, masks_now, u_cand, u_mlp, u_global, H_use, feats
+
+    for m in range(n_macros):
+        if budget.expired():
+            break
+
+        assert budget.best is not None
+        prev_best_cos = float(budget.best.cos)
+        pre_paths = current_plan.paths.copy() if record_rollout else None
+        progress = (
+            min(1.0, budget.elapsed() / max(float(wall_budget_s), 1e-6))
+            if wall_budget_s is not None
+            else min(1.0, m / max(denom_macros, 1))
+        )
+
+        if classical_pol is not None:
+            candidates = generate_candidate_windows(inst, current_plan, window_len=window_len)
+            masks = valid_action_masks(
+                inst,
+                candidates,
+                remaining_s=budget.remaining(),
+                est_op_dt=est_op_dt,
+                enabled_ops=enabled_ops,
+            )
+            op_id, tgt_idx, temp_idx = classical_pol.select_action(
+                masks["op_mask"], masks["tgt_masks"], candidates, stag_cnt, rng
+            )
+            act_info = None
+            u_cand = u_mlp = u_global = H_use = feats = None
+        else:
+            assert controller is not None
+            candidates, masks, u_cand, u_mlp, u_global, H_use, feats = _build_neural_state(m)
+            act_info = controller.act_and_value(
+                H_use,
+                inst,
+                current_plan,
+                candidates,
+                u_cand,
+                u_mlp,
+                u_global,
+                masks,
+                device=device,
+                deterministic=deterministic,
+            )
+            op_id = int(act_info["op"])
+            tgt_idx = int(act_info["tgt_idx"])
+            temp_idx = int(act_info["temp_idx"])
+
+        if budget.expired():
+            break
+
+        cand_spec = candidates[tgt_idx]
+        cand_plan, op_dt, dirty_win = execute_lns_operator(
+            inst,
+            ws,
+            current_plan,
+            pheromone,
+            op_id=op_id,
+            cand=cand_spec,
+            temp_tier_idx=temp_idx,
+            rng=rng,
+            budget=budget,
+        )
+        op_counts[op_id] = op_counts.get(op_id, 0) + 1
+        est_op_dt[op_id] = 0.7 * est_op_dt.get(op_id, op_dt) + 0.3 * op_dt
+        last_dt = op_dt
+
+        outcome_code = 0
+        if cand_plan is not None and not budget.expired():
+            assert budget.best is not None
+            outcome_code = accept.classify(
+                float(cand_plan.cos),
+                float(current_plan.cos),
+                float(budget.best.cos),
+                progress=progress,
+                allow_explore=(temp_idx >= 1),
+            )
+            if outcome_code == 3:
+                if budget.try_accept(inst, cand_plan, check_feas=True, clone=True):
+                    current_plan = cand_plan
+                    sync_accepted_window(inst, current_plan, dirty_win[0], dirty_win[1], ws)
+                    pheromone.update(current_plan)
+                    plan_ver += 1
+                    stag_cnt = 0
+                    op_accepts[op_id] = op_accepts.get(op_id, 0) + 1
+                    if cand_spec.agent_a >= 0:
+                        agent_last_imp[cand_spec.agent_a] = 0
+                        agent_win_ema[cand_spec.agent_a] = 0.8 * agent_win_ema[cand_spec.agent_a] + 0.2
+                    if cand_spec.agent_b >= 0:
+                        agent_last_imp[cand_spec.agent_b] = 0
+                        agent_win_ema[cand_spec.agent_b] = 0.8 * agent_win_ema[cand_spec.agent_b] + 0.2
+                else:
+                    outcome_code = 0
+            elif outcome_code in (1, 2):
+                current_plan = cand_plan
+                sync_accepted_window(inst, current_plan, dirty_win[0], dirty_win[1], ws)
+                plan_ver += 1
+                stag_cnt += 1
+                op_accepts[op_id] = op_accepts.get(op_id, 0) + 1
+            else:
+                stag_cnt += 1
+        else:
+            stag_cnt += 1
+
+        if outcome_code != 3:
+            agent_last_imp += 1
+            agent_win_ema *= 0.85
+
+        if classical_pol is not None:
+            classical_pol.record_outcome(op_id, cand_spec.tier, temp_idx, outcome_code)
+
+        assert budget.best is not None
+        new_best_cos = float(budget.best.cos)
+        history.append(new_best_cos)
+
+        if record_rollout and act_info is not None:
+            delta_best = max(0.0, new_best_cos - prev_best_cos)
+            if reward_mode == "efficiency":
+                step_r = 25.0 * delta_best / (op_dt + 0.01)
+            else:
+                step_r = delta_best / max(1.0 - warmstart_cos, 1e-3)
+            chunk_steps.append(
+                {
+                    "macro_step": m,
+                    "feats": feats,
+                    "H_list_detached": [h.detach() for h in H_use] if H_use is not None else None,
+                    "plan_paths": pre_paths,
+                    "candidates": candidates,
+                    "masks": masks,
+                    "u_cand": u_cand,
+                    "u_mlp": u_mlp,
+                    "u_global": u_global,
+                    "op": op_id,
+                    "tgt_idx": tgt_idx,
+                    "temp_idx": temp_idx,
+                    "old_log_prob": float(act_info["log_prob"]),
+                    "value": float(act_info["value"]),
+                    "reward": float(step_r),
+                    "dt": float(op_dt),
+                }
+            )
+            if len(chunk_steps) >= int(rollout_chunk_len) and not budget.expired() and (m + 1) < n_macros:
+                c_n, _, uc_n, um_n, ug_n, H_n, _ = _build_neural_state(m + 1)
+                boot_val = float(
+                    controller.value_only(
+                        H_n, inst, current_plan, c_n, uc_n, um_n, ug_n, device=device
+                    )
+                )
+                chunk_rec = {"steps": list(chunk_steps), "done": False, "bootstrap_value": boot_val}
+                completed_chunks.append(chunk_rec)
+                if on_chunk_cb is not None:
+                    on_chunk_cb(chunk_rec)
+                chunk_steps.clear()
+
+    if record_rollout and chunk_steps:
+        chunk_rec = {"steps": list(chunk_steps), "done": True, "bootstrap_value": 0.0}
+        completed_chunks.append(chunk_rec)
+        if on_chunk_cb is not None:
+            on_chunk_cb(chunk_rec)
+        chunk_steps.clear()
+
+    timing = budget.finalize_timing()
+    assert budget.best is not None
+    final_best = populate_cache(inst, budget.best.clone(copy_cache=False))
+    feas_ok = (
+        True if inst.max_turn_deg is None else bool(check_trajectory_feasibility(inst, final_best.paths).feasible)
+    )
+    metrics: Dict[str, Any] = {
+        **timing,
+        "warmstart_s": float(warmstart_s),
+        "warmstart_cos": float(warmstart_cos),
+        "macro_steps": int(sum(op_counts.values())),
+        "op_counts": {OP_NAMES[k]: int(v) for k, v in op_counts.items()},
+        "op_accepts": {OP_NAMES[k]: int(v) for k, v in op_accepts.items()},
+        "feasible_best": feas_ok,
+        "rollout_chunks": completed_chunks,
+    }
+    return final_best, history, metrics

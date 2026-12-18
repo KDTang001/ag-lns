@@ -247,3 +247,50 @@ def test_lns_masking_k1_and_depot() -> None:
     assert acc.classify(0.71, 0.70, 0.72, progress=0.2, allow_explore=False) == 2
     assert acc.classify(0.719, 0.72, 0.72, progress=0.2, allow_explore=True) == 1
     assert acc.classify(0.60, 0.70, 0.72, progress=0.2, allow_explore=True) == 0
+
+
+def test_adaptive_alns_ropke_pisinger_and_budget_stats() -> None:
+    """Verify AdaptiveALNSPolicy weight updates (seg_len=8, rho=0.2, p_min=0.03),
+    shared acceptance criterion (current_plan vs best_plan), 100% turn feasibility on 55-deg DEM,
+    and strict budget/overrun/warmstart timing telemetry."""
+    from dyna_search.solvers.dyna_lns import ALNSConfig, AdaptiveALNSPolicy, solve_dyna_lns
+    from dyna_search.solvers.feasibility import check_trajectory_feasibility
+    from dyna_search.solvers.lns_ops import OP_COUPLED_PAIR, OP_ESCAPE, OP_LOCAL_FBA, OP_SINGLE_DP
+
+    # 1. Deterministic weight-update verification
+    cfg = ALNSConfig(seg_len=8, rho=0.2, scores=(10.0, 5.0, 1.0, 0.0), p_min=0.03, stag_escape_thresh=3)
+    pol = AdaptiveALNSPolicy(cfg)
+    for _ in range(8):
+        pol.record_outcome(OP_COUPLED_PAIR, cand_tier=4, temp_idx=1, outcome_code=3)  # +10 each
+    assert pol.op_weights[OP_COUPLED_PAIR] > 1.0  # 0.8*1 + 0.2*10 = 2.8
+    assert abs(float(pol.op_weights[OP_COUPLED_PAIR]) - 2.8) < 1e-9
+    assert pol.op_weights[OP_LOCAL_FBA] == 1.0  # unused weight kept at 1.0
+
+    # Verify Op3 capped <= 0.03 + 1e-9 when stag_cnt < stag_escape_thresh
+    op_m = np.array([True, True, True, True])
+    p_no_stag = pol.op_probabilities(op_m, stag_cnt=0)
+    assert p_no_stag[OP_ESCAPE] <= 0.03 + 1e-9
+    assert np.all(p_no_stag >= 0.03 - 1e-9)
+    assert abs(float(p_no_stag.sum()) - 1.0) < 1e-9
+
+    # 2. End-to-end solver run on 55-deg 2.5D DEM across all 3 non-neural modes
+    inst = generate_ma_ospv_instance(
+        grid_h=16, grid_w=16, horizon=20, num_agents=3, heterogeneous=True,
+        cell_size=30.0, alpha=45.0, nu=110.0, obstacle_ratio=0.0,
+        use_25d_dem=True, dem_relief_m=240.0, uav_altitude_agl=55.0,
+        fov_half_angle_deg=72.0, effort_budget=4, sensor_gain=4.5,
+        max_turn_deg=55.0, seed=920,
+    )
+    for mode in ("random_lns", "heuristic_alns", "adaptive_alns"):
+        best_p, hist, metrics = solve_dyna_lns(
+            inst, mode=mode, wall_budget_s=0.45, dp_warmstart_frac=0.15, seed=11,
+        )
+        assert check_trajectory_feasibility(inst, best_p.paths).feasible
+        assert abs(float(best_p.cos) - evaluate_cos(inst, best_p.paths, best_p.efforts)) < 1e-10
+        assert hist[-1] >= hist[0] - 1e-12
+        assert metrics["warmstart_s"] <= 0.45 + 0.10  # bounded light warmstart
+        assert "cos_at_budget" in metrics
+        assert "returned_s" in metrics
+        assert "budget_overrun_s" in metrics
+        assert "last_accept_s" in metrics
+        assert sum(metrics["op_counts"].values()) == metrics["macro_steps"]
