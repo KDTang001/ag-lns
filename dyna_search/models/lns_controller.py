@@ -101,6 +101,7 @@ class _ControllerHeadCore(nn.Module):
         tgt_masks_t: torch.Tensor,   # (4, C) bool
         deterministic: bool = False,
         chosen_action: Optional[Tuple[int, int, int]] = None,
+        generator: Optional[torch.Generator] = None,
     ) -> Dict[str, Any]:
         e_tilde, g_S = self._encode_set(cand_feats, u_global_t)
         value = self.critic(g_S).squeeze(-1)
@@ -115,7 +116,7 @@ class _ControllerHeadCore(nn.Module):
         elif deterministic:
             op_id = int(torch.argmax(op_logits).item())
         else:
-            op_id = int(torch.multinomial(op_p_all.clamp(min=0.0), 1).item())
+            op_id = int(torch.multinomial(op_p_all.clamp(min=0.0), 1, generator=generator).item())
         op_lp = op_logp_all[op_id]
 
         op_t = torch.tensor(op_id, device=cand_feats.device, dtype=torch.long)
@@ -135,7 +136,7 @@ class _ControllerHeadCore(nn.Module):
         elif deterministic:
             tgt_idx = int(torch.argmax(tgt_logits).item())
         else:
-            tgt_idx = int(torch.multinomial(tgt_p_all.clamp(min=0.0), 1).item())
+            tgt_idx = int(torch.multinomial(tgt_p_all.clamp(min=0.0), 1, generator=generator).item())
         tgt_lp = tgt_logp_all[tgt_idx]
 
         temp_in = torch.cat([g_S, op_vec, e_tilde[tgt_idx]], dim=-1)
@@ -149,7 +150,7 @@ class _ControllerHeadCore(nn.Module):
         elif deterministic:
             temp_idx = int(torch.argmax(temp_logits).item())
         else:
-            temp_idx = int(torch.multinomial(temp_p_all.clamp(min=0.0), 1).item())
+            temp_idx = int(torch.multinomial(temp_p_all.clamp(min=0.0), 1, generator=generator).item())
         temp_lp = temp_logp_all[temp_idx]
 
         total_lp = op_lp + tgt_lp + temp_lp
@@ -315,6 +316,7 @@ class NeuralLNSController(nn.Module):
         device: Optional[torch.device] = None,
         deterministic: bool = False,
         chosen_action: Optional[Tuple[int, int, int]] = None,
+        generator: Optional[torch.Generator] = None,
     ) -> Dict[str, Any]:
         assert H_list is not None
         dev = device if device is not None else next(self.parameters()).device
@@ -324,7 +326,13 @@ class NeuralLNSController(nn.Module):
         op_m = torch.from_numpy(masks["op_mask"]).to(device=dev, dtype=torch.bool)
         tgt_m = torch.from_numpy(masks["tgt_masks"]).to(device=dev, dtype=torch.bool)
         return self.head_core.forward_policy(
-            cand_in, u_g_t, op_m, tgt_m, deterministic=deterministic, chosen_action=chosen_action
+            cand_in,
+            u_g_t,
+            op_m,
+            tgt_m,
+            deterministic=deterministic,
+            chosen_action=chosen_action,
+            generator=generator,
         )
 
     def value_only(
@@ -395,13 +403,20 @@ class MLPLNSController(nn.Module):
         device: Optional[torch.device] = None,
         deterministic: bool = False,
         chosen_action: Optional[Tuple[int, int, int]] = None,
+        generator: Optional[torch.Generator] = None,
     ) -> Dict[str, Any]:
         dev = device if device is not None else next(self.parameters()).device
         cand_in, u_g_t = self._build_cand_inputs(u_cand, u_mlp, u_global, dev)
         op_m = torch.from_numpy(masks["op_mask"]).to(device=dev, dtype=torch.bool)
         tgt_m = torch.from_numpy(masks["tgt_masks"]).to(device=dev, dtype=torch.bool)
         return self.head_core.forward_policy(
-            cand_in, u_g_t, op_m, tgt_m, deterministic=deterministic, chosen_action=chosen_action
+            cand_in,
+            u_g_t,
+            op_m,
+            tgt_m,
+            deterministic=deterministic,
+            chosen_action=chosen_action,
+            generator=generator,
         )
 
     def value_only(

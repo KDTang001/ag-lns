@@ -185,6 +185,8 @@ def run_train(args: argparse.Namespace) -> None:
         save_path=save_path,
         seed=t_seed,
     )
+    for row in logs:
+        row["train_seed"] = int(t_seed)
     with open(log_path, "w", encoding="utf-8") as f:
         json.dump(logs, f, indent=2)
     print(f"[Train] saved {save_path} and {log_path}", flush=True)
@@ -284,7 +286,7 @@ def evaluate_wallclock_lns_suite(
             "strict_cos": [], "returned_s": [], "overrun_s": [], "last_accept_s": [],
             "warmstart_s": [], "feas": [], "max_turn": [], "pair_dist": [], "fov_ovl": [],
             "anytime": [], "op_counts": [], "op_accepts": [], "unsupported_eff": [],
-            "fixed_path_cos": [],
+            "fixed_path_cos": [], "solve_seeds": [], "torch_action_seeds": [],
         }
         for m in methods
     }
@@ -319,6 +321,9 @@ def evaluate_wallclock_lns_suite(
                 ra["warmstart_s"].append(float(meta.get("warmstart_s", 0.0)))
                 ra["feas"].append(bool(rep.feasible))
                 ra["max_turn"].append(float(rep.max_turn_deg))
+                ra["solve_seeds"].append(int(seed))
+                if meta.get("torch_action_seed") is not None:
+                    ra["torch_action_seeds"].append(int(meta["torch_action_seed"]))
                 ra["anytime"].append(_sample_anytime(alog, ckpts))
                 if "op_counts" in meta:
                     ra["op_counts"].append(meta["op_counts"])
@@ -350,6 +355,8 @@ def evaluate_wallclock_lns_suite(
             "max_turn_deg": float(max(ra["max_turn"])) if ra["max_turn"] else 0.0,
             "anytime_t": ckpts,
             "anytime_cos": np.mean(np.asarray(ra["anytime"], dtype=np.float64), axis=0).tolist(),
+            "solve_seeds": ra["solve_seeds"],
+            "torch_action_seeds": ra["torch_action_seeds"],
         }
         if ra["pair_dist"]:
             rec["pair_dist_m"] = float(np.mean(ra["pair_dist"]))

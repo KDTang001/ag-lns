@@ -330,7 +330,22 @@ def solve_dyna_lns(
     chunk_steps: List[Dict[str, Any]] = []
     completed_chunks: List[Dict[str, Any]] = []
     pending_state: Optional[Tuple[int, Tuple[Any, ...]]] = None
+    pending_chunk: Optional[Dict[str, Any]] = None
     was_ctrl_training = bool(getattr(controller, "training", False)) if controller is not None else False
+    torch_action_seed: Optional[int] = None
+    torch_gen = None
+    if controller is not None:
+        import torch
+
+        torch_action_seed = ((int(seed) & 0xFFFFFFFF) * 6364136223846793005 + 1442695040888963407) & ((1 << 63) - 1)
+        p0 = next(controller.parameters(), None) if hasattr(controller, "parameters") else None
+        gen_dev = p0.device if p0 is not None else (torch.device(device) if device is not None else torch.device("cpu"))
+        if device is not None:
+            d_arg = torch.device(device)
+            if d_arg.type == gen_dev.type and d_arg.index is not None:
+                gen_dev = d_arg
+        torch_gen = torch.Generator(device=gen_dev)
+        torch_gen.manual_seed(torch_action_seed)
 
     def _build_neural_state(step_idx: int) -> Tuple[Any, ...]:
         nonlocal static_cache, cached_H_list, last_feats, cached_plan_ver
@@ -446,6 +461,7 @@ def solve_dyna_lns(
                     masks,
                     device=device,
                     deterministic=deterministic,
+                    generator=torch_gen,
                 )
             op_id = int(act_info["op"])
             tgt_idx = int(act_info["tgt_idx"])
@@ -546,6 +562,11 @@ def solve_dyna_lns(
                     "dt": float(op_dt),
                 }
             )
+            if pending_chunk is not None:
+                completed_chunks.append(pending_chunk)
+                if on_chunk_cb is not None:
+                    on_chunk_cb(pending_chunk)
+                pending_chunk = None
             if len(chunk_steps) >= int(rollout_chunk_len) and not budget.expired() and (m + 1) < n_macros:
                 finished_steps = list(chunk_steps)
                 chunk_steps.clear()
@@ -556,20 +577,31 @@ def solve_dyna_lns(
                         H_n, inst, current_plan, c_n, uc_n, um_n, ug_n, device=device
                     )
                 )
+                if budget.expired():
+                    chunk_rec = {"steps": finished_steps, "done": True, "bootstrap_value": 0.0}
+                    completed_chunks.append(chunk_rec)
+                    if on_chunk_cb is not None:
+                        on_chunk_cb(chunk_rec)
+                    pending_state = None
+                    break
                 pending_state = (m + 1, next_state)
-                chunk_rec = {"steps": finished_steps, "done": False, "bootstrap_value": boot_val}
-                completed_chunks.append(chunk_rec)
-                if on_chunk_cb is not None:
-                    on_chunk_cb(chunk_rec)
+                pending_chunk = {"steps": finished_steps, "done": False, "bootstrap_value": boot_val}
 
-    if record_rollout and chunk_steps:
-        chunk_rec = {"steps": list(chunk_steps), "done": True, "bootstrap_value": 0.0}
-        completed_chunks.append(chunk_rec)
-        if on_chunk_cb is not None:
-            on_chunk_cb(chunk_rec)
-        chunk_steps.clear()
+    if record_rollout:
+        if pending_chunk is not None:
+            pending_chunk["done"] = True
+            pending_chunk["bootstrap_value"] = 0.0
+            completed_chunks.append(pending_chunk)
+            if on_chunk_cb is not None:
+                on_chunk_cb(pending_chunk)
+            pending_chunk = None
+        if chunk_steps:
+            chunk_rec = {"steps": list(chunk_steps), "done": True, "bootstrap_value": 0.0}
+            completed_chunks.append(chunk_rec)
+            if on_chunk_cb is not None:
+                on_chunk_cb(chunk_rec)
+            chunk_steps.clear()
 
-    timing = budget.finalize_timing()
     if controller is not None and was_ctrl_training:
         controller.train()
     assert budget.best is not None
@@ -577,8 +609,11 @@ def solve_dyna_lns(
     feas_ok = (
         True if inst.max_turn_deg is None else bool(check_trajectory_feasibility(inst, final_best.paths).feasible)
     )
+    timing = budget.finalize_timing()
     metrics: Dict[str, Any] = {
         **timing,
+        "seed": int(seed),
+        "torch_action_seed": int(torch_action_seed) if torch_action_seed is not None else None,
         "warmstart_s": float(warmstart_s),
         "warmstart_cos": float(warmstart_cos),
         "macro_steps": int(sum(op_counts.values())),

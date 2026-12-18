@@ -648,3 +648,149 @@ def test_review_fixes_eff_scale_state_and_cache(monkeypatch) -> None:
     q_ref = backward_adjoint(inst, best_eff.S)
     assert float(np.max(np.abs(best_eff.b - b_ref))) < 1e-12
     assert float(np.max(np.abs(best_eff.q - q_ref))) < 1e-12
+
+
+def test_neural_sampling_reproducible_against_global_torch_rng() -> None:
+    """Fix 1 RED->GREEN: Stochastic neural sampling must be pinned to solver seed, independent of global torch RNG."""
+    import torch
+
+    from dyna_search.models.lns_controller import MLPLNSController, NeuralLNSController
+    from dyna_search.solvers.dyna_lns import solve_dyna_lns
+
+    inst = generate_ma_ospv_instance(
+        grid_h=12, grid_w=12, horizon=16, num_agents=3, heterogeneous=True, effort_budget=3, seed=991
+    )
+    dev = torch.device("cpu")
+    for mode, ctrl in (
+        ("neural_dynamic", NeuralLNSController(hidden_dim=16, num_layers=2).to(dev)),
+        ("mlp_ppo", MLPLNSController(hidden_dim=32).to(dev)),
+    ):
+        torch.manual_seed(71)
+        p1, _, m1 = solve_dyna_lns(
+            inst, mode=mode, controller=ctrl, device=dev,
+            max_macro_steps=6, deterministic=False, record_rollout=True, seed=5000,
+        )
+        torch.manual_seed(72)
+        p2, _, m2 = solve_dyna_lns(
+            inst, mode=mode, controller=ctrl, device=dev,
+            max_macro_steps=6, deterministic=False, record_rollout=True, seed=5000,
+        )
+        acts1 = [(s["op"], s["tgt_idx"], s["temp_idx"]) for ch in m1["rollout_chunks"] for s in ch["steps"]]
+        acts2 = [(s["op"], s["tgt_idx"], s["temp_idx"]) for ch in m2["rollout_chunks"] for s in ch["steps"]]
+        assert acts1 == acts2
+        assert abs(float(p1.cos) - float(p2.cos)) < 1e-12
+        assert "torch_action_seed" in m1 and m1["seed"] == 5000
+
+
+def test_budget_try_accept_post_feasibility_and_end_timing(monkeypatch) -> None:
+    """Fix 2 RED->GREEN: Reject candidates whose feasibility verification finishes past deadline,
+    and measure final returned_s after final populate_cache and feasibility verification."""
+    import time
+
+    import dyna_search.solvers.absrr as absrr_mod
+    import dyna_search.solvers.dyna_lns as dyna_lns_mod
+    from dyna_search.solvers.absrr import WallClockBudget
+
+    inst = generate_ma_ospv_instance(
+        grid_h=10, grid_w=10, horizon=12, num_agents=2, effort_budget=2, max_turn_deg=60.0, seed=992
+    )
+    init_p = construct_greedy_initial_plan(inst, polish=False)
+    better_p = construct_greedy_initial_plan(inst, polish=True)
+    # Construct cand guaranteed to improve COS slightly if equal
+    better_p = better_p.clone(copy_cache=True)
+    better_p.cos = float(init_p.cos) + 0.05
+
+    clk = [100.0]
+    monkeypatch.setattr(time, "perf_counter", lambda: clk[0])
+    wb = WallClockBudget(wall_budget_s=2.0)
+    clk[0] = 100.05
+    assert wb.record_initial(inst, init_p, check_feas=True) is True
+
+    orig_feas = absrr_mod.check_trajectory_feasibility
+
+    def slow_feas(i, paths):
+        res = orig_feas(i, paths)
+        clk[0] = 102.01  # exceeds 2.0s deadline DURING feasibility check
+        return res
+
+    monkeypatch.setattr(absrr_mod, "check_trajectory_feasibility", slow_feas)
+    clk[0] = 101.99  # starts before 102.00 deadline
+    accepted = wb.try_accept(inst, better_p, check_feas=True)
+    assert accepted is False
+    assert abs(float(wb.cos_at_budget) - float(init_p.cos)) < 1e-12
+    monkeypatch.undo()
+
+    # Check end-to-end returned_s includes final populate_cache time inside solve_dyna_lns
+    clk2 = [200.0]
+    monkeypatch.setattr(time, "perf_counter", lambda: clk2[0])
+    orig_pop = dyna_lns_mod.populate_cache
+
+    def slow_pop(i, p):
+        clk2[0] += 0.25
+        return orig_pop(i, p)
+
+    monkeypatch.setattr(dyna_lns_mod, "populate_cache", slow_pop)
+    _, _, meta = dyna_lns_mod.solve_dyna_lns(inst, mode="random_lns", max_macro_steps=2, seed=1)
+    assert meta["returned_s"] >= 0.25
+
+
+def test_ppo_chunk_boundary_budget_expiry_marks_done_true(monkeypatch) -> None:
+    """Fix 3 RED->GREEN: Reaching wall budget inside chunk-boundary value_only or before next action
+    must mark the final chunk done=True with bootstrap_value=0.0."""
+    import time
+
+    import torch
+
+    from dyna_search.models.lns_controller import NeuralLNSController
+    import dyna_search.solvers.dyna_lns as dyna_lns_mod
+
+    inst = generate_ma_ospv_instance(
+        grid_h=10, grid_w=10, horizon=12, num_agents=2, heterogeneous=True, effort_budget=2, seed=993
+    )
+    dev = torch.device("cpu")
+
+    # Case A: timeout right during chunk-boundary value_only
+    ctrl_a = NeuralLNSController(hidden_dim=16, num_layers=2).to(dev)
+    clk_a = [300.0]
+    monkeypatch.setattr(time, "perf_counter", lambda: clk_a[0])
+    orig_vo = ctrl_a.value_only
+
+    def slow_vo(*args, **kwargs):
+        val = orig_vo(*args, **kwargs)
+        clk_a[0] = 302.05  # expires right inside value_only at step 4!
+        return val + 0.123  # ensure non-zero before fix
+
+    monkeypatch.setattr(ctrl_a, "value_only", slow_vo)
+    _, _, m_a = dyna_lns_mod.solve_dyna_lns(
+        inst, mode="neural_dynamic", controller=ctrl_a, device=dev,
+        wall_budget_s=2.0, dp_warmstart_frac=0.15, max_macro_steps=8,
+        rollout_chunk_len=4, record_rollout=True, seed=3,
+    )
+    monkeypatch.undo()
+    assert len(m_a["rollout_chunks"]) == 1
+    assert m_a["rollout_chunks"][-1]["done"] is True
+    assert m_a["rollout_chunks"][-1]["bootstrap_value"] == 0.0
+
+    # Case B: value_only succeeds within budget, then budget expires inside act_and_value of step 4
+    ctrl_b = NeuralLNSController(hidden_dim=16, num_layers=2).to(dev)
+    clk_b = [400.0]
+    monkeypatch.setattr(time, "perf_counter", lambda: clk_b[0])
+    orig_av = ctrl_b.act_and_value
+    av_count = [0]
+
+    def slow_av(*args, **kwargs):
+        av_count[0] += 1
+        out = orig_av(*args, **kwargs)
+        if av_count[0] == 5:  # first action of chunk 2!
+            clk_b[0] = 402.05
+        return out
+
+    monkeypatch.setattr(ctrl_b, "act_and_value", slow_av)
+    _, _, m_b = dyna_lns_mod.solve_dyna_lns(
+        inst, mode="neural_dynamic", controller=ctrl_b, device=dev,
+        wall_budget_s=2.0, dp_warmstart_frac=0.15, max_macro_steps=8,
+        rollout_chunk_len=4, record_rollout=True, seed=3,
+    )
+    assert len(m_b["rollout_chunks"]) == 1
+    assert m_b["rollout_chunks"][-1]["done"] is True
+    assert m_b["rollout_chunks"][-1]["bootstrap_value"] == 0.0

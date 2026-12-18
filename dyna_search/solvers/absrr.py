@@ -129,11 +129,11 @@ class WallClockBudget:
         check_feas: bool = True,
     ) -> bool:
         """Record initial feasible plan; keeps fallback best even if init exceeded deadline."""
-        now = time.perf_counter()
-        dt = max(0.0, now - self.t_start)
         if check_feas and inst.max_turn_deg is not None:
             if not check_trajectory_feasibility(inst, init_plan.paths).feasible:
                 return False
+        now = time.perf_counter()
+        dt = max(0.0, now - self.t_start)
         snap = init_plan.clone(copy_cache=True)
         self.best = snap
         self.last_accept_dt = dt
@@ -154,25 +154,29 @@ class WallClockBudget:
         clone: bool = True,
         accept_deadline: Optional[float] = None,
     ) -> bool:
-        """Accept cand strictly iff timestamp <= min(deadline, accept_deadline), feasible, and improves best.cos."""
+        """Accept cand strictly iff post-verification timestamp <= min(deadline, accept_deadline),
+        feasible, and improves best.cos."""
         if cand is None:
             return False
         if self.best is None:
             return self.record_initial(inst, cand, check_feas=check_feas)
-        now = time.perf_counter()
+        now_pre = time.perf_counter()
         if accept_deadline is not None and self.deadline is not None:
             eff_dl: Optional[float] = min(float(self.deadline), float(accept_deadline))
         elif accept_deadline is not None:
             eff_dl = float(accept_deadline)
         else:
             eff_dl = self.deadline
-        if eff_dl is not None and now > eff_dl:
+        if eff_dl is not None and now_pre > eff_dl:
             return False
         if float(cand.cos) <= float(self.best.cos) + tol:
             return False
         if check_feas and inst.max_turn_deg is not None:
             if not check_trajectory_feasibility(inst, cand.paths).feasible:
                 return False
+        now = time.perf_counter()
+        if eff_dl is not None and now > eff_dl:
+            return False
         dt = max(0.0, now - self.t_start)
         self.best = cand.clone(copy_cache=True) if clone else cand
         self.last_accept_dt = dt
