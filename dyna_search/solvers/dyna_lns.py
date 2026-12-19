@@ -372,6 +372,9 @@ def solve_dyna_lns(
     completed_chunks: List[Dict[str, Any]] = []
     pending_state: Optional[Tuple[int, Tuple[Any, ...]]] = None
     pending_chunk: Optional[Dict[str, Any]] = None
+    open_hybrid_step: Optional[Dict[str, Any]] = None
+    need_hybrid_boot: bool = False
+    first_neural_best_cos: Optional[float] = None
     was_ctrl_training = bool(getattr(controller, "training", False)) if controller is not None else False
     tprof: Optional[Dict[str, Any]] = (
         {
@@ -638,7 +641,27 @@ def solve_dyna_lns(
             assert controller is not None
             import torch
 
-            if pending_state is not None and pending_state[0] == m:
+            if record_rollout and is_hybrid and need_hybrid_boot:
+                finished_steps = list(chunk_steps)
+                chunk_steps.clear()
+                open_hybrid_step = None
+                need_hybrid_boot = False
+                next_state = _build_neural_state(m)
+                c_n, _, uc_n, um_n, ug_n, H_n, _ = next_state
+                boot_val = float(
+                    controller.value_only(
+                        H_n, inst, current_plan, c_n, uc_n, um_n, ug_n, device=device
+                    )
+                )
+                if budget.expired():
+                    chunk_rec = {"steps": finished_steps, "done": True, "bootstrap_value": 0.0}
+                    completed_chunks.append(chunk_rec)
+                    if on_chunk_cb is not None:
+                        on_chunk_cb(chunk_rec)
+                    break
+                pending_chunk = {"steps": finished_steps, "done": False, "bootstrap_value": boot_val}
+                candidates, masks, u_cand, u_mlp, u_global, H_use, feats = next_state
+            elif pending_state is not None and pending_state[0] == m:
                 candidates, masks, u_cand, u_mlp, u_global, H_use, feats = pending_state[1]
                 pending_state = None
             else:
@@ -750,15 +773,17 @@ def solve_dyna_lns(
         new_best_cos = float(budget.best.cos)
         history.append(new_best_cos)
 
-        if record_rollout and act_info is not None:
+        if record_rollout:
             delta_best = max(0.0, new_best_cos - prev_best_cos)
             norm_scale = max(1.0 - warmstart_cos, 1e-3)
-            if reward_mode == "efficiency":
-                step_r = (0.04 * delta_best / norm_scale) / (op_dt + 0.01)
-            else:
-                step_r = delta_best / norm_scale
-            chunk_steps.append(
-                {
+            if act_info is not None:
+                if first_neural_best_cos is None:
+                    first_neural_best_cos = float(prev_best_cos)
+                if reward_mode == "efficiency":
+                    step_r = (0.04 * delta_best / norm_scale) / (op_dt + 0.01)
+                else:
+                    step_r = delta_best / norm_scale
+                step_rec = {
                     "macro_step": m,
                     "feats": feats,
                     "H_list_detached": [h.detach() for h in H_use] if H_use is not None else None,
@@ -775,32 +800,49 @@ def solve_dyna_lns(
                     "value": float(act_info["value"]),
                     "reward": float(step_r),
                     "dt": float(op_dt),
+                    "_acc_delta": float(delta_best),
                 }
-            )
-            if pending_chunk is not None:
-                completed_chunks.append(pending_chunk)
-                if on_chunk_cb is not None:
-                    on_chunk_cb(pending_chunk)
-                pending_chunk = None
-            if len(chunk_steps) >= int(rollout_chunk_len) and not budget.expired() and (m + 1) < n_macros:
-                finished_steps = list(chunk_steps)
-                chunk_steps.clear()
-                next_state = _build_neural_state(m + 1)
-                c_n, _, uc_n, um_n, ug_n, H_n, _ = next_state
-                boot_val = float(
-                    controller.value_only(
-                        H_n, inst, current_plan, c_n, uc_n, um_n, ug_n, device=device
-                    )
-                )
-                if budget.expired():
-                    chunk_rec = {"steps": finished_steps, "done": True, "bootstrap_value": 0.0}
-                    completed_chunks.append(chunk_rec)
+                chunk_steps.append(step_rec)
+                if is_hybrid:
+                    open_hybrid_step = step_rec
+                if pending_chunk is not None:
+                    completed_chunks.append(pending_chunk)
                     if on_chunk_cb is not None:
-                        on_chunk_cb(chunk_rec)
-                    pending_state = None
-                    break
-                pending_state = (m + 1, next_state)
-                pending_chunk = {"steps": finished_steps, "done": False, "bootstrap_value": boot_val}
+                        on_chunk_cb(pending_chunk)
+                    pending_chunk = None
+                if len(chunk_steps) >= int(rollout_chunk_len) and not budget.expired() and (m + 1) < n_macros:
+                    if is_hybrid:
+                        need_hybrid_boot = True
+                    else:
+                        finished_steps = list(chunk_steps)
+                        chunk_steps.clear()
+                        next_state = _build_neural_state(m + 1)
+                        c_n, _, uc_n, um_n, ug_n, H_n, _ = next_state
+                        boot_val = float(
+                            controller.value_only(
+                                H_n, inst, current_plan, c_n, uc_n, um_n, ug_n, device=device
+                            )
+                        )
+                        if budget.expired():
+                            chunk_rec = {"steps": finished_steps, "done": True, "bootstrap_value": 0.0}
+                            completed_chunks.append(chunk_rec)
+                            if on_chunk_cb is not None:
+                                on_chunk_cb(chunk_rec)
+                            pending_state = None
+                            break
+                        pending_state = (m + 1, next_state)
+                        pending_chunk = {"steps": finished_steps, "done": False, "bootstrap_value": boot_val}
+            elif is_hybrid and open_hybrid_step is not None:
+                # Semi-MDP option accumulation across ALNS cooldown steps between neural decisions
+                open_hybrid_step["_acc_delta"] = float(open_hybrid_step["_acc_delta"]) + float(delta_best)
+                open_hybrid_step["dt"] = float(open_hybrid_step["dt"]) + float(op_dt)
+                if reward_mode == "efficiency":
+                    open_hybrid_step["reward"] = float(
+                        (0.04 * float(open_hybrid_step["_acc_delta"]) / norm_scale)
+                        / (float(open_hybrid_step["dt"]) + 0.01)
+                    )
+                else:
+                    open_hybrid_step["reward"] = float(open_hybrid_step["_acc_delta"]) / norm_scale
 
     if record_rollout:
         if pending_chunk is not None:
@@ -841,6 +883,7 @@ def solve_dyna_lns(
         "op_counts": {OP_NAMES[k]: int(v) for k, v in op_counts.items()},
         "op_accepts": {OP_NAMES[k]: int(v) for k, v in op_accepts.items()},
         "feasible_best": feas_ok,
+        "first_neural_best_cos": float(first_neural_best_cos) if first_neural_best_cos is not None else None,
         "rollout_chunks": completed_chunks,
     }
     if tprof is not None:

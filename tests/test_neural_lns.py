@@ -962,3 +962,74 @@ def test_hybrid_alns_modes_and_op3_budget_gate() -> None:
         assert m1["neural_calls"] + m1["alns_calls"] == m1["macro_steps"]
         assert m1["alns_calls"] >= 1
         assert m1["neural_calls"] <= m1["macro_steps"] // 2 + 1
+
+
+def test_hybrid_smdp_rollout_telescoping_and_ppo_update() -> None:
+    """Verify exact SMDP option reward telescoping, Op3=0, chunk bootstrapping, and PPO updates in Hybrid modes."""
+    import math
+    import torch
+
+    from dyna_search.models.lns_controller import MLPLNSController, NeuralLNSController
+    from dyna_search.solvers.dyna_lns import solve_dyna_lns
+    from dyna_search.training.lns_ppo import LNSPPOConfig, ppo_update_on_batch
+
+    inst = generate_ma_ospv_instance(
+        grid_h=12, grid_w=12, horizon=16, num_agents=3, heterogeneous=True,
+        effort_budget=3, max_turn_deg=60.0, seed=1021,
+    )
+    dev = torch.device("cpu")
+    cfg = LNSPPOConfig(
+        lr=1e-3, ppo_epochs=2, rollout_chunk=2, gamma_rl=1.0,
+        op3_mode="disable", hybrid_stag_trig=1, hybrid_cooldown=2,
+    )
+    for mode, ctrl in (
+        ("hybrid_alns_mlp", MLPLNSController(hidden_dim=32).to(dev)),
+        ("hybrid_alns_static", NeuralLNSController(hidden_dim=16, num_layers=2).to(dev)),
+        ("hybrid_alns_gnn", NeuralLNSController(hidden_dim=16, num_layers=2).to(dev)),
+    ):
+        best, _, meta = solve_dyna_lns(
+            inst,
+            mode=mode,
+            controller=ctrl,
+            device=dev,
+            max_macro_steps=18,
+            op3_mode="disable",
+            hybrid_stag_trig=1,
+            hybrid_cooldown=2,
+            record_rollout=True,
+            rollout_chunk_len=2,
+            reward_mode="fixed_budget",
+            seed=31,
+        )
+        assert meta["op_counts"]["Escape"] == 0
+        chunks = meta["rollout_chunks"]
+        assert len(chunks) >= 2, f"Expected >=2 chunks for {mode}, got {len(chunks)}"
+        for ch_i, ch in enumerate(chunks):
+            assert len(ch["steps"]) > 0
+            if ch_i < len(chunks) - 1:
+                assert ch["done"] is False
+            else:
+                assert ch["done"] is True
+                assert ch["bootstrap_value"] == 0.0
+            if mode != "hybrid_alns_mlp":
+                assert ch["steps"][0]["feats"] is not None
+            for st in ch["steps"]:
+                assert bool(st["masks"]["op_mask"][3]) is False
+
+        all_steps = [st for ch in chunks for st in ch["steps"]]
+        assert len(all_steps) == meta["neural_calls"]
+        assert meta["first_neural_best_cos"] is not None
+        norm_scale = max(1.0 - float(meta["warmstart_cos"]), 1e-3)
+        exp_sum = (float(best.cos) - float(meta["first_neural_best_cos"])) / norm_scale
+        got_sum = sum(float(st["reward"]) for st in all_steps)
+        assert abs(got_sum - exp_sum) < 1e-9, f"{mode}: got={got_sum} exp={exp_sum}"
+
+        opt = torch.optim.AdamW(ctrl.parameters(), lr=cfg.lr)
+        stats = ppo_update_on_batch(ctrl, opt, [(inst, chunks)], cfg, dev, mode=mode)
+        assert all(math.isfinite(float(v)) for v in stats.values())
+        g_norm = sum(
+            float(p.grad.abs().sum().item())
+            for p in ctrl.parameters()
+            if p.grad is not None
+        )
+        assert g_norm > 0.0

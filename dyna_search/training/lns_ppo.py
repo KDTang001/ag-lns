@@ -44,6 +44,13 @@ class LNSPPOConfig:
     train_wall_budget_s: Optional[float] = None
     val_wall_budget_s: float = 1.5
     early_stop_patience: int = 4
+    op3_mode: str = "allow"
+    escape_stag_thresh: int = 4
+    escape_min_rem_frac: float = 0.25
+    hybrid_stag_trig: int = 2
+    hybrid_cooldown: int = 2
+    val_seeds: int = 1
+    val_ref_mode: str = "adaptive_alns"
 
 
 def default_train_budget_s(inst: SparseSearchInstance) -> float:
@@ -131,7 +138,7 @@ def ppo_update_on_batch(
             old_lps_l: List[float] = []
 
             for st in steps:
-                if mode != "mlp_ppo" and st["feats"] is not None:
+                if mode not in ("mlp_ppo", "hybrid_alns_mlp") and st["feats"] is not None:
                     # Differentiable graph encoding on chunk entry / dynamic state refresh
                     H_cached = controller.encode_spatial(st["feats"], device, no_grad=False)
                 out = controller.act_and_value(
@@ -229,36 +236,54 @@ def train_lns_ppo(
         optimizer, T_max=num_batches, eta_min=cfg.lr_min
     )
 
-    # Compute independent equal-time Adaptive-ALNS baseline score on val_instances once
-    alns_val_scores: List[float] = []
-    for vi, v_inst in enumerate(val_instances):
-        _, _, m_alns = solve_dyna_lns(
-            v_inst,
-            mode="adaptive_alns",
-            wall_budget_s=cfg.val_wall_budget_s,
-            dp_warmstart_frac=cfg.dp_warmstart_frac,
-            tol_max=cfg.tol_max,
-            seed=2000 + vi,
-        )
-        alns_val_scores.append(float(m_alns["cos_at_budget"]))
-    alns_val_mean = float(np.mean(alns_val_scores)) if alns_val_scores else 0.0
+    n_vseeds = max(1, int(cfg.val_seeds))
+    common_lns_kw = dict(
+        dp_warmstart_frac=cfg.dp_warmstart_frac,
+        tol_max=cfg.tol_max,
+        op3_mode=cfg.op3_mode,
+        escape_stag_thresh=cfg.escape_stag_thresh,
+        escape_min_rem_frac=cfg.escape_min_rem_frac,
+        hybrid_stag_trig=cfg.hybrid_stag_trig,
+        hybrid_cooldown=cfg.hybrid_cooldown,
+    )
+
+    def _eval_nonneural_ref(ref_mode: str) -> float:
+        if not val_instances:
+            return 0.0
+        vals: List[float] = []
+        for vi, v_inst in enumerate(val_instances):
+            for sd in range(n_vseeds):
+                _, _, mr = solve_dyna_lns(
+                    v_inst,
+                    mode=ref_mode,
+                    wall_budget_s=cfg.val_wall_budget_s,
+                    seed=2000 + 100 * sd + vi,
+                    **common_lns_kw,
+                )
+                vals.append(float(mr["cos_at_budget"]))
+        return float(np.mean(vals))
+
+    # Compute independent equal-time non-neural baseline scores on val_instances once
+    alns_val_mean = _eval_nonneural_ref(cfg.val_ref_mode)
+    heur_val_mean = _eval_nonneural_ref("heuristic_alns") if n_vseeds >= 1 else 0.0
+    rand_val_mean = _eval_nonneural_ref("random_lns") if n_vseeds >= 1 else 0.0
 
     def _eval_val() -> Tuple[float, float]:
         if not val_instances:
             return 0.0, 0.0
         scores: List[float] = []
         for vi, v_inst in enumerate(val_instances):
-            _, _, m_ctrl = solve_dyna_lns(
-                v_inst,
-                mode=mode,
-                controller=controller,
-                device=device,
-                wall_budget_s=cfg.val_wall_budget_s,
-                dp_warmstart_frac=cfg.dp_warmstart_frac,
-                tol_max=cfg.tol_max,
-                seed=2000 + vi,
-            )
-            scores.append(float(m_ctrl["cos_at_budget"]))
+            for sd in range(n_vseeds):
+                _, _, m_ctrl = solve_dyna_lns(
+                    v_inst,
+                    mode=mode,
+                    controller=controller,
+                    device=device,
+                    wall_budget_s=cfg.val_wall_budget_s,
+                    seed=2000 + 100 * sd + vi,
+                    **common_lns_kw,
+                )
+                scores.append(float(m_ctrl["cos_at_budget"]))
         mc = float(np.mean(scores))
         return mc, mc - alns_val_mean
 
@@ -272,11 +297,15 @@ def train_lns_ppo(
             elapsed_s=round(time.perf_counter() - t0, 2),
             val_cos=v0_cos,
             val_alns_cos=alns_val_mean,
+            val_heur_cos=heur_val_mean,
+            val_rand_cos=rand_val_mean,
             val_advantage=v0_adv,
         )
     )
     print(
-        f"[LNS-PPO {mode} ep=  0/{num_episodes}] val_COS={v0_cos:.5f} ALNS={alns_val_mean:.5f} adv={v0_adv:+.5f}",
+        f"[LNS-PPO {mode} ep=  0/{num_episodes}] val_COS={v0_cos:.5f} "
+        f"REF({cfg.val_ref_mode})={alns_val_mean:.5f} HEUR={heur_val_mean:.5f} "
+        f"RAND={rand_val_mean:.5f} adv={v0_adv:+.5f} op3={cfg.op3_mode}",
         flush=True,
     )
 
@@ -295,12 +324,11 @@ def train_lns_ppo(
             controller=controller,
             device=device,
             wall_budget_s=wb,
-            dp_warmstart_frac=cfg.dp_warmstart_frac,
-            tol_max=cfg.tol_max,
             seed=seed + ep,
             record_rollout=True,
             rollout_chunk_len=cfg.rollout_chunk,
             reward_mode=cfg.reward_mode,
+            **common_lns_kw,
         )
         batch_buf.append((inst, meta["rollout_chunks"]))
         batch_cos.append(float(meta["cos_at_budget"]))
@@ -322,6 +350,8 @@ def train_lns_ppo(
                 v_cos, v_adv = _eval_val()
                 entry["val_cos"] = v_cos
                 entry["val_alns_cos"] = alns_val_mean
+                entry["val_heur_cos"] = heur_val_mean
+                entry["val_rand_cos"] = rand_val_mean
                 entry["val_advantage"] = v_adv
                 if v_adv > best_val_adv + 1e-7:
                     best_val_adv = v_adv
