@@ -169,6 +169,36 @@ class _ControllerHeadCore(nn.Module):
         }
 
 
+def _batched_seg_mean_max(
+    H: torch.Tensor,
+    ep_arr: np.ndarray,
+    cell_arr: np.ndarray,
+    seg_arr: np.ndarray,
+    num_segs: int,
+    device: torch.device,
+) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Batched scatter mean/max for variable-length index groups into (num_segs, d)."""
+    d = H.shape[2]
+    dtype = H.dtype
+    if len(cell_arr) == 0:
+        z = torch.zeros((num_segs, d), device=device, dtype=dtype)
+        cnt = torch.zeros(num_segs, device=device, dtype=dtype)
+        return z, z, cnt
+    packed = np.stack([ep_arr, cell_arr, seg_arr], axis=0)
+    pt = torch.from_numpy(packed).to(device=device, dtype=torch.long)
+    h_vals = H[pt[0], pt[1]]  # (M, d)
+    sid = pt[2]
+    counts = torch.zeros(num_segs, device=device, dtype=dtype)
+    counts.scatter_add_(0, sid, torch.ones_like(sid, dtype=dtype))
+    sums = torch.zeros((num_segs, d), device=device, dtype=dtype)
+    sums.index_add_(0, sid, h_vals)
+    means = sums / torch.clamp(counts, min=1.0).unsqueeze(-1)
+    maxs = torch.full((num_segs, d), float("-inf"), device=device, dtype=dtype)
+    maxs.scatter_reduce_(0, sid.unsqueeze(-1).expand(-1, d), h_vals, reduce="amax", include_self=True)
+    maxs = torch.where((counts > 0).unsqueeze(-1), maxs, torch.zeros_like(maxs))
+    return means, maxs, counts
+
+
 def _pool_candidate_spatial(
     H_list: List[torch.Tensor],
     inst: SparseSearchInstance,
@@ -176,62 +206,118 @@ def _pool_candidate_spatial(
     candidates: List[CandidateWindow],
     device: torch.device,
 ) -> torch.Tensor:
-    """Gather segment (mean, max) and endpoint frontier halo (mean, max) embeddings per candidate."""
+    """Batched, deduplicated gather of segment (mean, max) and endpoint halo (mean, max) per candidate."""
     G = H_list[0].shape[0]
     d = H_list[0].shape[2]
+    dtype = H_list[0].dtype
     T, K = inst.horizon, inst.num_agents
-    ep_steps = np.minimum(G - 1, (np.arange(T) * G) // max(T, 1))
+    ep_steps = np.minimum(G - 1, (np.arange(T) * G) // max(T, 1)).astype(np.int64)
 
-    # Pre-cache per-agent path embeddings + 1-hop halo mean/max? Gathering per candidate slice is sub-ms!
-    out_rows: List[torch.Tensor] = []
+    # Deduplicate (k, ta, tb) keys and group by agent_type for one transfer per type
+    key_to_uid: Dict[Tuple[int, int, int], int] = {}
+    type_buckets: Dict[int, List[Tuple[int, int, int, int]]] = {}
 
-    def _agent_seg_feat(k: int, ta: int, tb: int) -> torch.Tensor:
-        atype = inst.agents[k].agent_type
-        H = H_list[atype]  # (G, N, d)
-        tbl = inst.type_tables[atype]
-        seg_cells = paths[k, ta : tb + 1]
-        ep_t = torch.from_numpy(ep_steps[ta : tb + 1]).to(device=device, dtype=torch.long)
-        cell_t = torch.from_numpy(seg_cells.astype(np.int64)).to(device=device, dtype=torch.long)
-        h_seg = H[ep_t, cell_t]  # (L, d)
-        seg_mean = h_seg.mean(dim=0)
-        seg_max = h_seg.max(dim=0).values
+    def _register(k: int, ta: int, tb: int) -> int:
+        key = (int(k), int(ta), int(tb))
+        uid = key_to_uid.get(key)
+        if uid is None:
+            uid = len(key_to_uid)
+            key_to_uid[key] = uid
+            atype = inst.agents[k].agent_type
+            type_buckets.setdefault(atype, []).append((uid, int(k), int(ta), int(tb)))
+        return uid
 
-        # Gather 1-hop accessible frontier halo at segment start, mid, end
-        halo_ep_l: List[int] = []
-        halo_cell_l: List[int] = []
-        for t_idx in (ta, (ta + tb) // 2, tb):
-            s_c = int(paths[k, t_idx])
-            da = int(tbl.acc_deg[s_c]) if s_c >= 0 else 0
-            if da > 0:
-                ep_v = int(ep_steps[t_idx])
-                for nb in tbl.acc_nbrs[s_c, :da]:
-                    halo_ep_l.append(ep_v)
-                    halo_cell_l.append(int(nb))
-        if halo_cell_l:
-            h_halo = H[
-                torch.tensor(halo_ep_l, device=device, dtype=torch.long),
-                torch.tensor(halo_cell_l, device=device, dtype=torch.long),
-            ]
-            halo_mean = h_halo.mean(dim=0)
-            halo_max = h_halo.max(dim=0).values
-        else:
-            halo_mean = seg_mean
-            halo_max = seg_max
-        return torch.cat([seg_mean, seg_max, halo_mean, halo_max], dim=-1)  # (4d,)
-
+    cand_refs: List[Tuple[int, Tuple[int, ...]]] = []
     for c in candidates:
         ta, tb = int(c.t_a), int(c.t_b)
         if c.agent_a >= 0 and c.agent_b >= 0:
-            v1 = _agent_seg_feat(int(c.agent_a), ta, tb)
-            v2 = _agent_seg_feat(int(c.agent_b), ta, tb)
-            out_rows.append(0.5 * (v1 + v2))
+            cand_refs.append((2, (_register(c.agent_a, ta, tb), _register(c.agent_b, ta, tb))))
         elif c.agent_a >= 0:
-            out_rows.append(_agent_seg_feat(int(c.agent_a), ta, tb))
+            cand_refs.append((1, (_register(c.agent_a, ta, tb),)))
         else:
-            vecs = torch.stack([_agent_seg_feat(k, 0, T - 1) for k in range(K)], dim=0)
-            out_rows.append(vecs.mean(dim=0))
+            cand_refs.append((0, tuple(_register(k, 0, T - 1) for k in range(K))))
 
-    return torch.stack(out_rows, dim=0)  # (C, 4d)
+    num_unique = len(key_to_uid)
+    unique_feats = torch.empty((num_unique, 4 * d), device=device, dtype=dtype)
+
+    for atype, items in type_buckets.items():
+        H = H_list[atype]
+        tbl = inst.type_tables[atype]
+        acc_deg = tbl.acc_deg
+        acc_nbrs = tbl.acc_nbrs
+        num_loc = len(items)
+        uids_loc = [it[0] for it in items]
+
+        seg_ep_parts: List[np.ndarray] = []
+        seg_cell_parts: List[np.ndarray] = []
+        seg_id_parts: List[np.ndarray] = []
+        halo_ep_parts: List[np.ndarray] = []
+        halo_cell_parts: List[np.ndarray] = []
+        halo_id_parts: List[np.ndarray] = []
+
+        for loc_i, (_, k, ta, tb) in enumerate(items):
+            L = tb - ta + 1
+            seg_ep_parts.append(ep_steps[ta : tb + 1])
+            seg_cell_parts.append(paths[k, ta : tb + 1].astype(np.int64, copy=False))
+            seg_id_parts.append(np.full(L, loc_i, dtype=np.int64))
+
+            for t_idx in (ta, (ta + tb) // 2, tb):
+                s_c = int(paths[k, t_idx])
+                da = int(acc_deg[s_c]) if s_c >= 0 else 0
+                if da > 0:
+                    halo_ep_parts.append(np.full(da, ep_steps[t_idx], dtype=np.int64))
+                    halo_cell_parts.append(acc_nbrs[s_c, :da].astype(np.int64, copy=False))
+                    halo_id_parts.append(np.full(da, loc_i, dtype=np.int64))
+
+        seg_ep_arr = np.concatenate(seg_ep_parts)
+        seg_cell_arr = np.concatenate(seg_cell_parts)
+        seg_id_arr = np.concatenate(seg_id_parts)
+        seg_mean, seg_max, _ = _batched_seg_mean_max(H, seg_ep_arr, seg_cell_arr, seg_id_arr, num_loc, device)
+
+        if halo_cell_parts:
+            halo_ep_arr = np.concatenate(halo_ep_parts)
+            halo_cell_arr = np.concatenate(halo_cell_parts)
+            halo_id_arr = np.concatenate(halo_id_parts)
+            halo_mean, halo_max, halo_cnt = _batched_seg_mean_max(
+                H, halo_ep_arr, halo_cell_arr, halo_id_arr, num_loc, device
+            )
+            has_h = (halo_cnt > 0).unsqueeze(-1)
+            halo_mean = torch.where(has_h, halo_mean, seg_mean)
+            halo_max = torch.where(has_h, halo_max, seg_max)
+        else:
+            halo_mean = seg_mean
+            halo_max = seg_max
+
+        feat_loc = torch.cat([seg_mean, seg_max, halo_mean, halo_max], dim=-1)
+        uid_t = torch.tensor(uids_loc, device=device, dtype=torch.long)
+        unique_feats[uid_t] = feat_loc
+
+    # Combine unique segment vectors into (C, 4d) in one vectorized pass
+    C = len(candidates)
+    out = torch.empty((C, 4 * d), device=device, dtype=dtype)
+    idx_1, pos_1 = [], []
+    idx_2a, idx_2b, pos_2 = [], [], []
+    for ci, (kind, ref) in enumerate(cand_refs):
+        if kind == 1:
+            idx_1.append(ref[0])
+            pos_1.append(ci)
+        elif kind == 2:
+            idx_2a.append(ref[0])
+            idx_2b.append(ref[1])
+            pos_2.append(ci)
+        else:
+            g_idx = torch.tensor(ref, device=device, dtype=torch.long)
+            out[ci] = unique_feats[g_idx].mean(dim=0)
+    if pos_1:
+        p1 = torch.tensor(pos_1, device=device, dtype=torch.long)
+        u1 = torch.tensor(idx_1, device=device, dtype=torch.long)
+        out[p1] = unique_feats[u1]
+    if pos_2:
+        p2 = torch.tensor(pos_2, device=device, dtype=torch.long)
+        u2a = torch.tensor(idx_2a, device=device, dtype=torch.long)
+        u2b = torch.tensor(idx_2b, device=device, dtype=torch.long)
+        out[p2] = 0.5 * (unique_feats[u2a] + unique_feats[u2b])
+    return out
 
 
 class NeuralLNSController(nn.Module):
@@ -288,6 +374,18 @@ class NeuralLNSController(nn.Module):
                     self.train()
         return [self._forward_graph_one(f, dev) for f in feats_list]
 
+    def pool_candidates(
+        self,
+        H_list: List[torch.Tensor],
+        inst: SparseSearchInstance,
+        plan_or_paths: Union[Any, np.ndarray],
+        candidates: List[CandidateWindow],
+        device: Optional[torch.device] = None,
+    ) -> torch.Tensor:
+        dev = device if device is not None else next(self.parameters()).device
+        paths = plan_or_paths.paths if hasattr(plan_or_paths, "paths") else plan_or_paths
+        return _pool_candidate_spatial(H_list, inst, paths, candidates, dev)
+
     def _build_cand_inputs(
         self,
         H_list: List[torch.Tensor],
@@ -297,9 +395,13 @@ class NeuralLNSController(nn.Module):
         u_cand: np.ndarray,
         u_global: np.ndarray,
         dev: torch.device,
+        cached_h_spatial: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
-        paths = plan_or_paths.paths if hasattr(plan_or_paths, "paths") else plan_or_paths
-        h_spatial = _pool_candidate_spatial(H_list, inst, paths, candidates, dev)
+        if cached_h_spatial is None:
+            paths = plan_or_paths.paths if hasattr(plan_or_paths, "paths") else plan_or_paths
+            h_spatial = _pool_candidate_spatial(H_list, inst, paths, candidates, dev)
+        else:
+            h_spatial = cached_h_spatial
         u_c_t = torch.from_numpy(u_cand).to(device=dev, dtype=h_spatial.dtype)
         u_g_t = torch.from_numpy(u_global).to(device=dev, dtype=h_spatial.dtype)
         return torch.cat([h_spatial, u_c_t], dim=-1), u_g_t
@@ -319,15 +421,23 @@ class NeuralLNSController(nn.Module):
         chosen_action: Optional[Tuple[int, int, int]] = None,
         generator: Optional[torch.Generator] = None,
         profile_timing: bool = False,
+        cached_h_spatial: Optional[torch.Tensor] = None,
     ) -> Dict[str, Any]:
-        assert H_list is not None
+        assert H_list is not None or cached_h_spatial is not None
         dev = device if device is not None else next(self.parameters()).device
         if profile_timing:
             if dev.type == "cuda":
                 torch.cuda.synchronize(dev)
             t_p0 = time.perf_counter()
         cand_in, u_g_t = self._build_cand_inputs(
-            H_list, inst, plan_or_paths, candidates, u_cand, u_global, dev
+            H_list if H_list is not None else [],
+            inst,
+            plan_or_paths,
+            candidates,
+            u_cand,
+            u_global,
+            dev,
+            cached_h_spatial=cached_h_spatial,
         )
         op_m = torch.from_numpy(masks["op_mask"]).to(device=dev, dtype=torch.bool)
         tgt_m = torch.from_numpy(masks["tgt_masks"]).to(device=dev, dtype=torch.bool)
@@ -362,15 +472,23 @@ class NeuralLNSController(nn.Module):
         u_mlp: np.ndarray,
         u_global: np.ndarray,
         device: Optional[torch.device] = None,
+        cached_h_spatial: Optional[torch.Tensor] = None,
     ) -> float:
-        assert H_list is not None
+        assert H_list is not None or cached_h_spatial is not None
         dev = device if device is not None else next(self.parameters()).device
         was_training = self.training
         self.eval()
         try:
             with torch.no_grad():
                 cand_in, u_g_t = self._build_cand_inputs(
-                    H_list, inst, plan_or_paths, candidates, u_cand, u_global, dev
+                    H_list if H_list is not None else [],
+                    inst,
+                    plan_or_paths,
+                    candidates,
+                    u_cand,
+                    u_global,
+                    dev,
+                    cached_h_spatial=cached_h_spatial,
                 )
                 return float(self.head_core.forward_value(cand_in, u_g_t).item())
         finally:
@@ -399,6 +517,16 @@ class MLPLNSController(nn.Module):
     ) -> None:
         return None
 
+    def pool_candidates(
+        self,
+        H_list: Optional[List[torch.Tensor]],
+        inst: SparseSearchInstance,
+        plan_or_paths: Union[Any, np.ndarray],
+        candidates: List[CandidateWindow],
+        device: Optional[torch.device] = None,
+    ) -> None:
+        return None
+
     def _build_cand_inputs(
         self, u_cand: np.ndarray, u_mlp: np.ndarray, u_global: np.ndarray, dev: torch.device
     ) -> Tuple[torch.Tensor, torch.Tensor]:
@@ -422,6 +550,7 @@ class MLPLNSController(nn.Module):
         chosen_action: Optional[Tuple[int, int, int]] = None,
         generator: Optional[torch.Generator] = None,
         profile_timing: bool = False,
+        cached_h_spatial: Optional[torch.Tensor] = None,
     ) -> Dict[str, Any]:
         dev = device if device is not None else next(self.parameters()).device
         if profile_timing:
@@ -462,6 +591,7 @@ class MLPLNSController(nn.Module):
         u_mlp: np.ndarray,
         u_global: np.ndarray,
         device: Optional[torch.device] = None,
+        cached_h_spatial: Optional[torch.Tensor] = None,
     ) -> float:
         dev = device if device is not None else next(self.parameters()).device
         was_training = self.training

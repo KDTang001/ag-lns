@@ -176,15 +176,19 @@ def extract_lns_graph_features(
     static_cache: Optional[List[StaticLNSGraphCache]] = None,
     stag_ratio: float = 0.0,
     progress: float = 0.0,
+    precomputed_fields: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = None,
 ) -> List[MacroStateFeatures]:
     """Build normalized (G, N, 16) node and (G, E_A, 8) edge features using cached static topology."""
     if static_cache is None:
         static_cache = build_static_lns_cache(inst, num_epochs=pheromone.G)
     G, N, T = pheromone.G, inst.num_cells, inst.horizon
 
-    log_b_g, log_phi_g, log_q_g, cov_tanh_g, diff_mid, diff_far = _compute_epoch_normalized_fields(
-        inst, plan, G, with_diffusion=True
-    )
+    if precomputed_fields is None:
+        log_b_g, log_phi_g, log_q_g, cov_tanh_g, diff_mid, diff_far = _compute_epoch_normalized_fields(
+            inst, plan, G, with_diffusion=True
+        )
+    else:
+        log_b_g, log_phi_g, log_q_g, cov_tanh_g, diff_mid, diff_far = precomputed_fields
 
     # Vectorized incumbent edge traversal mask per (atype, g, eid)
     inc_edge_masks = [
@@ -264,15 +268,19 @@ def extract_candidate_vectors(
     last_dt: float = 0.0,
     agent_last_imp: Optional[np.ndarray] = None,
     agent_win_ema: Optional[np.ndarray] = None,
+    precomputed_fields: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = None,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Build (u_cand (C, 16), u_mlp_summary (C, 12), u_global (8,)) feature arrays."""
     K, T, N = inst.num_agents, inst.horizon, inst.num_cells
     G = pheromone.G
     C = len(candidates)
 
-    log_b_g, log_phi_g, log_q_g, cov_tanh_g, _, _ = _compute_epoch_normalized_fields(
-        inst, plan, G, with_diffusion=False
-    )
+    if precomputed_fields is None:
+        log_b_g, log_phi_g, log_q_g, cov_tanh_g, _, _ = _compute_epoch_normalized_fields(
+            inst, plan, G, with_diffusion=False
+        )
+    else:
+        log_b_g, log_phi_g, log_q_g, cov_tanh_g, _, _ = precomputed_fields
     mean_Q = max(float(np.mean([ag.effort_budget for ag in inst.agents])), 1.0)
     turn_slack = float(inst.max_turn_deg) / 180.0 if inst.max_turn_deg is not None else 1.0
     max_vdegs = [max(float(tbl.vis_deg.max()), 1.0) for tbl in inst.type_tables]

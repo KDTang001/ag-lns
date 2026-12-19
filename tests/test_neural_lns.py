@@ -635,7 +635,10 @@ def test_review_fixes_eff_scale_state_and_cache(monkeypatch) -> None:
         reward_mode="efficiency",
         seed=23,
     )
-    assert extract_calls[0] == 10, f"Expected 10 extractions (no chunk-boundary duplicate), got {extract_calls[0]}"
+    n_acc_eff = sum(meta_eff["op_accepts"].values())
+    assert extract_calls[0] <= min(10, n_acc_eff + 1), (
+        f"Expected <= min(10, {n_acc_eff + 1}) extractions (plan_ver cache + no chunk duplicate), got {extract_calls[0]}"
+    )
     steps = [st for ch in meta_eff["rollout_chunks"] for st in ch["steps"]]
     recon = sum(st["reward"] * (st["dt"] + 0.01) / 0.04 for st in steps)
     exp = (float(best_eff.cos) - float(meta_eff["warmstart_cos"])) / max(
@@ -829,3 +832,133 @@ def test_dyna_lns_profile_timing_breakdown() -> None:
         inst, mode="neural_dynamic", controller=ctrl, device=dev, max_macro_steps=5, seed=1, profile_timing=True
     )
     assert m_dy["timing_breakdown"]["gnn_encode_calls"] >= 1
+
+
+def test_vectorized_pool_matches_reference() -> None:
+    """Verify vectorized _pool_candidate_spatial matches reference loop implementation within <1e-6."""
+    import torch
+
+    from dyna_search.models.lns_controller import _pool_candidate_spatial
+    from dyna_search.solvers.lns_ops import generate_candidate_windows
+
+    def _ref_pool(H_list, inst, paths, candidates, device):
+        G = H_list[0].shape[0]
+        T, K = inst.horizon, inst.num_agents
+        ep_steps = np.minimum(G - 1, (np.arange(T) * G) // max(T, 1))
+        def _one(k, ta, tb):
+            at = inst.agents[k].agent_type
+            H = H_list[at]
+            tbl = inst.type_tables[at]
+            seg = paths[k, ta : tb + 1]
+            hs = H[torch.from_numpy(ep_steps[ta : tb + 1]).to(device, torch.long),
+                   torch.from_numpy(seg.astype(np.int64)).to(device, torch.long)]
+            sm, sx = hs.mean(dim=0), hs.max(dim=0).values
+            he, hc = [], []
+            for ti in (ta, (ta + tb) // 2, tb):
+                sc = int(paths[k, ti])
+                da = int(tbl.acc_deg[sc]) if sc >= 0 else 0
+                for nb in tbl.acc_nbrs[sc, :da]:
+                    he.append(int(ep_steps[ti])); hc.append(int(nb))
+            if hc:
+                hh = H[torch.tensor(he, device=device, dtype=torch.long),
+                       torch.tensor(hc, device=device, dtype=torch.long)]
+                hm, hx = hh.mean(dim=0), hh.max(dim=0).values
+            else:
+                hm, hx = sm, sx
+            return torch.cat([sm, sx, hm, hx], dim=-1)
+        rows = []
+        for c in candidates:
+            ta, tb = int(c.t_a), int(c.t_b)
+            if c.agent_a >= 0 and c.agent_b >= 0:
+                rows.append(0.5 * (_one(int(c.agent_a), ta, tb) + _one(int(c.agent_b), ta, tb)))
+            elif c.agent_a >= 0:
+                rows.append(_one(int(c.agent_a), ta, tb))
+            else:
+                rows.append(torch.stack([_one(k, 0, T - 1) for k in range(K)], dim=0).mean(dim=0))
+        return torch.stack(rows, dim=0)
+
+    inst = generate_ma_ospv_instance(
+        grid_h=12, grid_w=12, horizon=16, num_agents=3, heterogeneous=True, effort_budget=3, seed=1011
+    )
+    plan = construct_greedy_initial_plan(inst, polish=True)
+    cands = generate_candidate_windows(inst, plan, window_len=8)
+    dev = torch.device("cpu")
+    gen = torch.Generator(device=dev).manual_seed(42)
+    num_types = max(ag.agent_type for ag in inst.agents) + 1
+    H_list = [torch.randn((4, inst.num_cells, 16), generator=gen, device=dev) for _ in range(num_types)]
+    ref = _ref_pool(H_list, inst, plan.paths, cands, dev)
+    got = _pool_candidate_spatial(H_list, inst, plan.paths, cands, dev)
+    assert got.shape == ref.shape
+    assert float((got - ref).abs().max().item()) < 1e-6
+
+
+def test_fast_candidate_gen_caches_on_plan_ver(monkeypatch) -> None:
+    """Verify generate_candidate_windows is only rebuilt when plan changes (not on rejected moves)."""
+    import dyna_search.solvers.dyna_lns as dl
+    import dyna_search.solvers.lns_ops as lo
+
+    inst = generate_ma_ospv_instance(
+        grid_h=12, grid_w=12, horizon=16, num_agents=3, heterogeneous=True, effort_budget=3, seed=1012
+    )
+    calls = [0]
+    orig = lo.generate_candidate_windows
+
+    def counted(*args, **kwargs):
+        calls[0] += 1
+        return orig(*args, **kwargs)
+
+    monkeypatch.setattr(dl, "generate_candidate_windows", counted)
+    _, _, meta = dl.solve_dyna_lns(inst, mode="adaptive_alns", max_macro_steps=16, tol_max=0.0, seed=7)
+    n_acc = sum(meta["op_accepts"].values())
+    assert calls[0] <= n_acc + 1, f"Expected <= {n_acc + 1} candidate rebuilds, got {calls[0]}"
+
+
+def test_hybrid_alns_modes_and_op3_budget_gate() -> None:
+    """Verify op3_mode gating and low-frequency Hybrid-ALNS controllers (MLP/Static/Dynamic)."""
+    import torch
+
+    from dyna_search.models.lns_controller import MLPLNSController, NeuralLNSController
+    from dyna_search.solvers.dyna_lns import solve_dyna_lns
+    from dyna_search.solvers.feasibility import check_plan_feasibility
+
+    inst = generate_ma_ospv_instance(
+        grid_h=12, grid_w=12, horizon=16, num_agents=3, heterogeneous=True, effort_budget=3,
+        max_turn_deg=60.0, seed=1013,
+    )
+    # 1. op3_mode="disable" never selects Escape
+    _, _, m_no3 = solve_dyna_lns(
+        inst, mode="adaptive_alns", max_macro_steps=20, op3_mode="disable", seed=5
+    )
+    assert m_no3["op_counts"]["Escape"] == 0
+
+    # 2. op3_mode="budget_gated" blocks Escape when remaining budget < escape_min_rem_frac
+    _, _, m_gate = solve_dyna_lns(
+        inst, mode="adaptive_alns", max_macro_steps=16, op3_mode="budget_gated",
+        escape_stag_thresh=1, escape_min_rem_frac=0.99, wall_budget_s=2.0, seed=5,
+    )
+    assert m_gate["op_counts"]["Escape"] == 0
+
+    # 3. Hybrid modes mix ALNS and neural calls, respect feasibility, and remain deterministic per seed
+    dev = torch.device("cpu")
+    gnn = NeuralLNSController(hidden_dim=16, num_layers=2).to(dev)
+    mlp = MLPLNSController(hidden_dim=32).to(dev)
+    for mode, ctrl in (
+        ("hybrid_alns_mlp", mlp),
+        ("hybrid_alns_static", gnn),
+        ("hybrid_alns_gnn", gnn),
+    ):
+        torch.manual_seed(11)
+        p1, _, m1 = solve_dyna_lns(
+            inst, mode=mode, controller=ctrl, device=dev, max_macro_steps=14,
+            hybrid_stag_trig=1, hybrid_cooldown=2, op3_mode="budget_gated", seed=123,
+        )
+        torch.manual_seed(99)
+        p2, _, m2 = solve_dyna_lns(
+            inst, mode=mode, controller=ctrl, device=dev, max_macro_steps=14,
+            hybrid_stag_trig=1, hybrid_cooldown=2, op3_mode="budget_gated", seed=123,
+        )
+        assert check_plan_feasibility(inst, p1, check_efforts=True).feasible
+        assert abs(float(p1.cos) - float(p2.cos)) < 1e-12
+        assert m1["neural_calls"] + m1["alns_calls"] == m1["macro_steps"]
+        assert m1["alns_calls"] >= 1
+        assert m1["neural_calls"] <= m1["macro_steps"] // 2 + 1

@@ -152,6 +152,11 @@ def _compute_agent_segment_metrics(
     overlap_kt = np.zeros((K, T), dtype=np.float64)
     gap_kt = np.zeros((K, T), dtype=np.float64)
     pair_conflict = np.zeros((K, K, T), dtype=np.float64)
+    coords = inst.coords()
+    inv_prox_scale = 1.0 / max(inst.cell_size * 8.0, 1e-6)
+    mark = np.full(N, -1, dtype=np.int32)
+    mark_id = 0
+    agent_tbls = [inst.agent_tables(k) for k in range(K)]
 
     for t in range(T):
         pt = phi_res[t]
@@ -166,7 +171,7 @@ def _compute_agent_segment_metrics(
             # One-step accessible residual gap near current agent location
             s = int(plan.paths[k, t])
             if s >= 0:
-                tbl = inst.agent_tables(k)
+                tbl = agent_tbls[k]
                 da = int(tbl.acc_deg[s])
                 nbrs_a = tbl.acc_nbrs[s, :da]
                 gap_kt[k, t] = float(pt[nbrs_a].mean()) / denom_t
@@ -175,19 +180,32 @@ def _compute_agent_segment_metrics(
             c1 = agent_cov_cells[k1][t]
             if len(c1) == 0:
                 continue
+            mark_id += 1
+            mark[c1] = mark_id
+            p1 = int(plan.paths[k1, t])
+            x1, y1 = float(coords[p1, 0]), float(coords[p1, 1])
             for k2 in range(k1 + 1, K):
                 c2 = agent_cov_cells[k2][t]
                 if len(c2) == 0:
                     continue
-                both = np.intersect1d(c1, c2, assume_unique=False)
-                if len(both) > 0:
-                    val = float(pt[both].sum()) / denom_t
+                both_mask = mark[c2] == mark_id
+                if np.any(both_mask):
+                    # Deduplicate matches if c2 contains repeats (exact np.intersect1d parity)
+                    hits = c2[both_mask]
+                    mark_id2 = mark_id + 1000000
+                    acc = 0.0
+                    for hcell in hits:
+                        hc = int(hcell)
+                        if mark[hc] != mark_id2:
+                            mark[hc] = mark_id2
+                            acc += float(pt[hc])
+                    # Restore mark[c1] tags for subsequent k2 sharing c1
+                    mark[c1] = mark_id
+                    val = acc / denom_t
                 else:
-                    # Add gentle spatial proximity score when agents crowd adjacent valleys
-                    coords = inst.coords()
-                    p1, p2 = int(plan.paths[k1, t]), int(plan.paths[k2, t])
-                    d = float(np.hypot(*(coords[p1] - coords[p2])))
-                    val = 0.05 * max(0.0, 1.0 - d / max(inst.cell_size * 8.0, 1e-6))
+                    p2 = int(plan.paths[k2, t])
+                    d = float(np.hypot(x1 - float(coords[p2, 0]), y1 - float(coords[p2, 1])))
+                    val = 0.05 * max(0.0, 1.0 - d * inv_prox_scale)
                 pair_conflict[k1, k2, t] = val
                 pair_conflict[k2, k1, t] = val
 

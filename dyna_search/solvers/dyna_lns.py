@@ -256,6 +256,11 @@ def solve_dyna_lns(
     reward_mode: str = "fixed_budget",
     on_chunk_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
     profile_timing: bool = False,
+    op3_mode: str = "allow",
+    escape_stag_thresh: int = 4,
+    escape_min_rem_frac: float = 0.25,
+    hybrid_stag_trig: int = 2,
+    hybrid_cooldown: int = 2,
 ) -> Tuple[PlanState, List[float], Dict[str, Any]]:
     """Run unified LNS search with shared operators, warmstart, and strict budget accounting.
 
@@ -266,7 +271,17 @@ def solve_dyna_lns(
       - "mlp_ppo": MLPLNSController (candidate + residual summary MLP/Attention without GNN)
       - "neural_static": NeuralLNSController evaluating GNN H_0 once at m=0
       - "neural_dynamic": Closed-loop NeuralLNSController refreshing H_m on state changes
+      - "hybrid_alns_mlp": Adaptive-ALNS default, low-frequency MLPLNSController on stagnation
+      - "hybrid_alns_static": Adaptive-ALNS default, low-frequency static GNN H_0 on stagnation
+      - "hybrid_alns_gnn": Adaptive-ALNS default, low-frequency dynamic GNN on stagnation
+
+    op3_mode:
+      - "allow": keep Op3 (Escape) subject only to enabled_ops & time feasibility
+      - "disable": mask out Op3 for the entire solve
+      - "budget_gated": allow Op3 only when stag_cnt >= escape_stag_thresh and rem_frac >= escape_min_rem_frac
     """
+    if op3_mode not in ("allow", "disable", "budget_gated"):
+        raise ValueError(f"Unknown op3_mode={op3_mode!r}")
     t0 = time.perf_counter()
     budget = WallClockBudget(wall_budget_s=wall_budget_s, anytime_log=anytime_log, t_start=t0)
     rng = np.random.default_rng(seed)
@@ -293,7 +308,10 @@ def solve_dyna_lns(
     ws = LNSWorkspace.from_plan(inst, current_plan)
     accept = LNSAcceptanceCriterion(tol_max=float(tol_max), cos_init=warmstart_cos)
 
-    if mode == "adaptive_alns":
+    is_hybrid = mode in ("hybrid_alns_mlp", "hybrid_alns_static", "hybrid_alns_gnn")
+    is_mlp_mode = mode in ("mlp_ppo", "hybrid_alns_mlp")
+    is_static_gnn_mode = mode in ("neural_static", "hybrid_alns_static")
+    if mode == "adaptive_alns" or is_hybrid:
         classical_pol: Optional[Any] = AdaptiveALNSPolicy(alns_cfg)
     elif mode == "heuristic_alns":
         classical_pol = HeuristicALNSPolicy()
@@ -301,6 +319,15 @@ def solve_dyna_lns(
         classical_pol = RandomLNSPolicy()
     else:
         classical_pol = None
+
+    base_enabled_ops: Tuple[int, ...] = (
+        tuple(int(x) for x in enabled_ops) if enabled_ops is not None else (0, 1, 2, 3)
+    )
+    if op3_mode == "disable":
+        base_enabled_ops = tuple(x for x in base_enabled_ops if x != OP_ESCAPE)
+    neural_calls = 0
+    alns_calls = 0
+    cooldown_rem = 0
 
     dt_per_dp = max(warmstart_s / max(inst.num_agents, 1), 0.005)
     est_op_dt: Dict[int, float] = {
@@ -322,12 +349,25 @@ def solve_dyna_lns(
     agent_win_ema = np.zeros(inst.num_agents, dtype=np.float64)
     last_dt = 0.0
 
-    # Lazy Stage-4 neural hook state
+    # Lazy Stage-4 neural hook state + plan_ver caches
     static_cache = None
     cached_H_list = None
     last_feats = None
     cached_plan_ver = -1
     plan_ver = 0
+    cached_cands: Optional[List[CandidateWindow]] = None
+    cached_cands_ver = -1
+    cached_fields: Optional[Tuple[Any, ...]] = None
+    cached_fields_diff = False
+    cached_fields_ver = -1
+    cached_u_cand_base: Optional[np.ndarray] = None
+    cached_u_mlp_base: Optional[np.ndarray] = None
+    cached_u_global_base: Optional[np.ndarray] = None
+    cached_cand_agents: Optional[List[List[int]]] = None
+    cached_vecs_ver = -1
+    cached_h_spatial: Optional[Any] = None
+    cached_h_spatial_ver = -1
+    cached_h_spatial_hver = -1
     chunk_steps: List[Dict[str, Any]] = []
     completed_chunks: List[Dict[str, Any]] = []
     pending_state: Optional[Tuple[int, Tuple[Any, ...]]] = None
@@ -371,9 +411,31 @@ def solve_dyna_lns(
     else:
         gen_dev = None
 
+    def _get_step_enabled_ops(rem_frac: float) -> Tuple[int, ...]:
+        if op3_mode == "budget_gated" and OP_ESCAPE in base_enabled_ops:
+            if int(stag_cnt) < int(escape_stag_thresh) or float(rem_frac) < float(escape_min_rem_frac):
+                non_esc = tuple(x for x in base_enabled_ops if x != OP_ESCAPE)
+                if non_esc:
+                    return non_esc
+        return base_enabled_ops
+
+    def _get_candidates() -> List[CandidateWindow]:
+        nonlocal cached_cands, cached_cands_ver
+        if cached_cands is None or cached_cands_ver != plan_ver:
+            t_cm0 = time.perf_counter() if tprof is not None else 0.0
+            cached_cands = generate_candidate_windows(inst, current_plan, window_len=window_len)
+            cached_cands_ver = plan_ver
+            if tprof is not None:
+                tprof["cand_and_mask_s"] += time.perf_counter() - t_cm0
+        return cached_cands
+
     def _build_neural_state(step_idx: int) -> Tuple[Any, ...]:
         nonlocal static_cache, cached_H_list, last_feats, cached_plan_ver
+        nonlocal cached_fields, cached_fields_diff, cached_fields_ver
+        nonlocal cached_u_cand_base, cached_u_mlp_base, cached_u_global_base, cached_cand_agents, cached_vecs_ver
+        nonlocal cached_h_spatial, cached_h_spatial_ver, cached_h_spatial_hver
         from ..models.lns_features import (
+            _compute_epoch_normalized_fields,
             build_static_lns_cache,
             extract_candidate_vectors,
             extract_lns_graph_features,
@@ -394,57 +456,88 @@ def solve_dyna_lns(
             if wall_budget_s is not None
             else max(0.0, 1.0 - progress)
         )
-        t_cm0 = time.perf_counter() if tprof is not None else 0.0
-        cands_now = generate_candidate_windows(inst, current_plan, window_len=window_len)
-        if tprof is not None:
-            tprof["cand_and_mask_s"] += time.perf_counter() - t_cm0
-            t_cv0 = time.perf_counter()
-        u_cand, u_mlp, u_global = extract_candidate_vectors(
-            inst,
-            current_plan,
-            pheromone,
-            cands_now,
-            stag_cnt=stag_cnt,
-            rem_budget_frac=rem_frac,
-            last_dt=last_dt,
-            agent_last_imp=agent_last_imp,
-            agent_win_ema=agent_win_ema,
-        )
+        cands_now = _get_candidates()
+
+        need_gnn_encode = False
+        if not is_mlp_mode:
+            if is_static_gnn_mode:
+                need_gnn_encode = cached_H_list is None
+            else:
+                need_gnn_encode = (cached_H_list is None) or (cached_plan_ver != plan_ver)
+
+        # Compute shared normalized epoch fields once per plan_ver (with diffusion when GNN needs encoding)
+        if need_gnn_encode and (cached_fields_ver != plan_ver or not cached_fields_diff):
+            t_gf0 = time.perf_counter() if tprof is not None else 0.0
+            cached_fields = _compute_epoch_normalized_fields(inst, current_plan, pheromone.G, with_diffusion=True)
+            cached_fields_diff = True
+            cached_fields_ver = plan_ver
+            if tprof is not None:
+                tprof["graph_feat_extract_s"] += time.perf_counter() - t_gf0
+        elif cached_vecs_ver != plan_ver and cached_fields_ver != plan_ver:
+            t_cv0 = time.perf_counter() if tprof is not None else 0.0
+            cached_fields = _compute_epoch_normalized_fields(inst, current_plan, pheromone.G, with_diffusion=False)
+            cached_fields_diff = False
+            cached_fields_ver = plan_ver
+            if tprof is not None:
+                tprof["cand_vec_extract_s"] += time.perf_counter() - t_cv0
+
+        t_cv0 = time.perf_counter() if tprof is not None else 0.0
+        if cached_vecs_ver != plan_ver or cached_u_cand_base is None:
+            uc_b, um_b, ug_b = extract_candidate_vectors(
+                inst,
+                current_plan,
+                pheromone,
+                cands_now,
+                stag_cnt=stag_cnt,
+                rem_budget_frac=rem_frac,
+                last_dt=last_dt,
+                agent_last_imp=agent_last_imp,
+                agent_win_ema=agent_win_ema,
+                precomputed_fields=cached_fields,
+            )
+            cached_u_cand_base = uc_b
+            cached_u_mlp_base = um_b
+            cached_u_global_base = ug_b
+            all_k = list(range(inst.num_agents))
+            cached_cand_agents = [
+                [int(c.agent_a), int(c.agent_b)]
+                if (c.agent_a >= 0 and c.agent_b >= 0)
+                else ([int(c.agent_a)] if c.agent_a >= 0 else all_k)
+                for c in cands_now
+            ]
+            cached_vecs_ver = plan_ver
+            u_cand = uc_b.copy()
+            u_mlp = um_b
+            u_global = ug_b.copy()
+        else:
+            u_cand = cached_u_cand_base.copy()
+            assert cached_cand_agents is not None and cached_u_mlp_base is not None and cached_u_global_base is not None
+            for ci_u, ags_c in enumerate(cached_cand_agents):
+                u_cand[ci_u, 14] = float(min(1.0, float(agent_last_imp[ags_c].mean()) / 8.0))
+                u_cand[ci_u, 15] = float(agent_win_ema[ags_c].mean())
+            u_mlp = cached_u_mlp_base
+            u_global = cached_u_global_base.copy()
+            u_global[1] = float(np.clip(rem_frac, 0.0, 1.0))
+            u_global[2] = float(min(1.0, float(stag_cnt) / 5.0))
+            u_global[3] = float(np.log1p(max(0.0, 10.0 * float(last_dt))))
         if tprof is not None:
             tprof["cand_vec_extract_s"] += time.perf_counter() - t_cv0
+
         need_chunk_feats = bool(record_rollout and len(chunk_steps) == 0)
-        if mode == "mlp_ppo":
+        if is_mlp_mode:
             H_use = None
             feats = None
-        elif mode == "neural_static":
-            if cached_H_list is None:
-                t_gf0 = time.perf_counter() if tprof is not None else 0.0
-                feats = extract_lns_graph_features(
-                    inst, current_plan, pheromone, static_cache,
-                    stag_ratio=min(1.0, stag_cnt / 5.0), progress=progress,
-                )
-                if tprof is not None:
-                    tprof["graph_feat_extract_s"] += time.perf_counter() - t_gf0
-                    if gen_dev is not None and gen_dev.type == "cuda":
-                        torch.cuda.synchronize(gen_dev)
-                    t_ge0 = time.perf_counter()
-                cached_H_list = controller.encode_spatial(feats, device, no_grad=True)
-                if tprof is not None:
-                    if gen_dev is not None and gen_dev.type == "cuda":
-                        torch.cuda.synchronize(gen_dev)
-                    tprof["gnn_encode_s"] += time.perf_counter() - t_ge0
-                    tprof["gnn_encode_calls"] += 1
-                last_feats = feats
-                cached_plan_ver = plan_ver
-            else:
-                feats = last_feats if need_chunk_feats else None
-            H_use = cached_H_list
         else:
-            if cached_H_list is None or cached_plan_ver != plan_ver:
+            if need_gnn_encode:
                 t_gf0 = time.perf_counter() if tprof is not None else 0.0
                 feats = extract_lns_graph_features(
-                    inst, current_plan, pheromone, static_cache,
-                    stag_ratio=min(1.0, stag_cnt / 5.0), progress=progress,
+                    inst,
+                    current_plan,
+                    pheromone,
+                    static_cache,
+                    stag_ratio=min(1.0, stag_cnt / 5.0),
+                    progress=progress,
+                    precomputed_fields=cached_fields,
                 )
                 if tprof is not None:
                     tprof["graph_feat_extract_s"] += time.perf_counter() - t_gf0
@@ -462,9 +555,32 @@ def solve_dyna_lns(
             else:
                 feats = last_feats if need_chunk_feats else None
             H_use = cached_H_list
+
+        if (not record_rollout) and H_use is not None and hasattr(controller, "pool_candidates"):
+            if (
+                cached_h_spatial is None
+                or cached_h_spatial_ver != plan_ver
+                or cached_h_spatial_hver != cached_plan_ver
+            ):
+                if tprof is not None:
+                    if gen_dev is not None and gen_dev.type == "cuda":
+                        torch.cuda.synchronize(gen_dev)
+                    t_sp0 = time.perf_counter()
+                cached_h_spatial = controller.pool_candidates(H_use, inst, current_plan, cands_now, device=device)
+                if tprof is not None:
+                    if gen_dev is not None and gen_dev.type == "cuda":
+                        torch.cuda.synchronize(gen_dev)
+                    tprof["spatial_pool_s"] += time.perf_counter() - t_sp0
+                cached_h_spatial_ver = plan_ver
+                cached_h_spatial_hver = cached_plan_ver
+
         t_mk0 = time.perf_counter() if tprof is not None else 0.0
         masks_now = valid_action_masks(
-            inst, cands_now, remaining_s=budget.remaining(), est_op_dt=est_op_dt, enabled_ops=enabled_ops
+            inst,
+            cands_now,
+            remaining_s=budget.remaining(),
+            est_op_dt=est_op_dt,
+            enabled_ops=_get_step_enabled_ops(rem_frac),
         )
         if tprof is not None:
             tprof["cand_and_mask_s"] += time.perf_counter() - t_mk0
@@ -482,16 +598,31 @@ def solve_dyna_lns(
             if wall_budget_s is not None
             else min(1.0, m / max(denom_macros, 1))
         )
+        rem_frac_step = (
+            max(0.0, (budget.remaining() or 0.0) / max(float(wall_budget_s), 1e-6))
+            if wall_budget_s is not None
+            else max(0.0, 1.0 - progress)
+        )
 
-        if classical_pol is not None:
+        if is_hybrid:
+            use_classical = not (
+                controller is not None
+                and int(stag_cnt) >= int(hybrid_stag_trig)
+                and cooldown_rem == 0
+            )
+        else:
+            use_classical = classical_pol is not None
+
+        if use_classical:
+            assert classical_pol is not None
+            candidates = _get_candidates()
             t_cm0 = time.perf_counter() if tprof is not None else 0.0
-            candidates = generate_candidate_windows(inst, current_plan, window_len=window_len)
             masks = valid_action_masks(
                 inst,
                 candidates,
                 remaining_s=budget.remaining(),
                 est_op_dt=est_op_dt,
-                enabled_ops=enabled_ops,
+                enabled_ops=_get_step_enabled_ops(rem_frac_step),
             )
             if tprof is not None:
                 tprof["cand_and_mask_s"] += time.perf_counter() - t_cm0
@@ -512,6 +643,7 @@ def solve_dyna_lns(
                 pending_state = None
             else:
                 candidates, masks, u_cand, u_mlp, u_global, H_use, feats = _build_neural_state(m)
+            hs_arg = cached_h_spatial if ((not record_rollout) and (not is_mlp_mode)) else None
             controller.eval()
             with torch.no_grad():
                 act_info = controller.act_and_value(
@@ -527,6 +659,7 @@ def solve_dyna_lns(
                     deterministic=deterministic,
                     generator=torch_gen,
                     profile_timing=profile_timing,
+                    cached_h_spatial=hs_arg,
                 )
             if tprof is not None:
                 tprof["spatial_pool_s"] += float(act_info.get("spatial_pool_s", 0.0))
@@ -600,8 +733,16 @@ def solve_dyna_lns(
             agent_last_imp += 1
             agent_win_ema *= 0.85
 
-        if classical_pol is not None:
+        if use_classical:
+            assert classical_pol is not None
             classical_pol.record_outcome(op_id, cand_spec.tier, temp_idx, outcome_code)
+            alns_calls += 1
+            if cooldown_rem > 0:
+                cooldown_rem -= 1
+        else:
+            neural_calls += 1
+            if is_hybrid:
+                cooldown_rem = int(hybrid_cooldown)
         if tprof is not None:
             tprof["accept_and_sync_s"] += time.perf_counter() - t_acc0
 
@@ -694,6 +835,9 @@ def solve_dyna_lns(
         "warmstart_s": float(warmstart_s),
         "warmstart_cos": float(warmstart_cos),
         "macro_steps": int(sum(op_counts.values())),
+        "neural_calls": int(neural_calls),
+        "alns_calls": int(alns_calls),
+        "op3_mode": str(op3_mode),
         "op_counts": {OP_NAMES[k]: int(v) for k, v in op_counts.items()},
         "op_accepts": {OP_NAMES[k]: int(v) for k, v in op_accepts.items()},
         "feasible_best": feas_ok,
