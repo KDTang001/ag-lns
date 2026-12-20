@@ -1,0 +1,11 @@
+{
+  "name": "F_sw1_f45_p1",
+  "selection_basis": "Dev-set Pareto winner (#1 overall among 30 configs across 5 disjoint dev suites: Vortex25_Dev +47.7bp, DEM25_Dev +42.9bp, Smooth48_Dev +67.9bp, Large80_Dev +30.7bp, Large96_Dev +42.4bp; Sm/Med avg +52.8bp, Large avg +36.5bp; lowest overall p95 overrun among top tier; 100% feasible; chosen strictly BEFORE any test-suite evaluation).",
+  "params": {
+    "dp_warmstart_sweeps": 1,
+    "dp_warmstart_frac": 0.45,
+    "dp_warmstart_polish": true,
+    "dp_warmstart_adaptive": false
+  },
+  "dev_host_note": "16 external ray::RLRunner processes active during dev run (load avg 44-57 on 64 cores); absolute DP pass durations reflect shared-host load."
+}
