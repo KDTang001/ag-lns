@@ -3,11 +3,15 @@ and Objective Discussion Report inside `runs/paper_final/`.
 
 Pre-specified statistical protocol:
   - Primary family: vs `Classical FAB-DP` (two-sided paired Wilcoxon + Holm within suite).
-  - Secondary family: vs `Frozen DyNA-LNS (UU)` and vs `Random-LNS (No-Op3)`.
+  - External verification family: each LNS/key method vs `CMV`, `DACS`, `NGASP`, `FAB-Pointwise`.
+  - Secondary family: vs `Frozen DyNA-LNS (UU)` and vs `Random-LNS (No-Op3)` (implementation-consistency / CRN-parity control; identical uniform sampling distribution under `op3_mode=disable`).
   - Non-neural stochastic solvers: R=3 solve seeds averaged per instance first (no pseudo-rep).
   - Neural methods: 4 independent training seeds averaged per instance for paired tests;
     cross-training-seed SD reported separately (`—` for non-neural deterministic/fixed baselines).
-  - Real-DEM: reports BOTH instance-level (n=15) and crop-aggregated (n=5) paired tests.
+  - Real-DEM: crop-level (n=5, min exact two-sided Wilcoxon p=0.0625) is PRIMARY inference;
+    instance-level (n=15, spatially correlated within single HGT tiles) is SUPPLEMENTARY.
+  - Table 6 MILP: unifies Proven-Optimal Gap (%) and Dual Upper-Bound Gap (%) across ALL
+    archived & new methods using verified 15/15 exact optima (`milp_verified_bounds.json`).
 """
 from __future__ import annotations
 
@@ -224,7 +228,7 @@ def main() -> None:
 
     md: List[str] = [
         "# Final Unified Journal Evaluation Tables & Statistical Synthesis\n",
-        "> **Single-Batch Protocol**: All 15 methods evaluated on the same host (`OMP_NUM_THREADS=1`, explicit Numba+CUDA warmup, identical instance-seed pairing `seed=5000+1000*rep+idx`, `R=3` solve seeds for stochastic non-neural baselines, `R=1` deterministic `CMV`, `4` independent training seeds for neural models). Paired two-sided Wilcoxon tests + Holm correction are computed separately for **Primary Family (vs `Classical FAB-DP`)** and **Secondary Family (vs `Random-LNS (No-Op3)` & vs `Frozen DyNA-LNS (UU)`)**. Real-DEM reports both instance-level (`n=15`) and crop-aggregated (`n=5`, minimum exact two-sided Wilcoxon `p=0.0625`). `SeedStd` is `—` for non-neural methods (not estimated).\n",
+        "> **Single-Batch Protocol**: All 15 methods evaluated on the same host (`OMP_NUM_THREADS=1`, explicit Numba+CUDA warmup, identical instance-seed pairing `seed=5000+1000*rep+idx`, `R=3` solve seeds for stochastic non-neural baselines, `R=1` deterministic `CMV`, `4` independent training seeds for neural models). Paired two-sided Wilcoxon tests + Holm correction are computed separately for **Primary Family (vs `Classical FAB-DP`)**, **External Verification Family (vs `CMV`, `DACS`, `NGASP`, `FAB-Pointwise`)**, and **Secondary Family (vs `Random-LNS (No-Op3)` & vs `Frozen DyNA-LNS (UU)`)**. **Real-DEM inference**: crop-aggregated tests (`n=5` crops per tile, minimum exact two-sided Wilcoxon `p=0.0625`) are **PRIMARY**; instance-level tests (`n=15`, spatially correlated within a single HGT tile) are **supplementary**. `Frozen DyNA-LNS (UU)` and `Random-LNS (No-Op3)` share identical uniform sampling distributions under `op3_mode=disable` (differing only in `_cdf_pick` on `rng.random(3)` vs `rng.choice`/`rng.integers`) and serve as an **implementation-consistency / CRN-parity control**, not two distinct algorithms. `SeedStd` is `—` for non-neural methods (not estimated).\n",
     ]
 
     # 1. Table 1: Unified Equal-Wall-Clock Benchmark across all 12 suites
@@ -261,15 +265,24 @@ def main() -> None:
         except Exception:
             chi2, fp = 0.0, 1.0
 
-        # Compute dual families (instance + crop for Real-DEM)
+        # Compute Primary (FAB-DP), Secondary (Random, UU), and External Baseline families
         suite_c: Dict[str, Dict[str, Dict[str, Any]]] = {}
-        for unit in (("instance", "crop") if is_real else ("instance",)):
+        ref_list = (
+            "Classical FAB-DP",
+            "Random-LNS (No-Op3)",
+            "Frozen DyNA-LNS (UU)",
+            "CMV (ESWA'26)",
+            "DACS",
+            "NGASP (TEVC'26)",
+            "Classical FAB-Pointwise",
+        )
+        for unit in (("crop", "instance") if is_real else ("instance",)):
             vecs = (
                 {m: agg[sname][m]["inst_scores"] for m in present}
                 if unit == "instance"
                 else {m: agg[sname][m]["inst_scores"].reshape(5, 3).mean(axis=1) for m in present}
             )
-            for ref_m in ("Classical FAB-DP", "Random-LNS (No-Op3)", "Frozen DyNA-LNS (UU)"):
+            for ref_m in ref_list:
                 if ref_m not in vecs:
                     continue
                 fam = []
@@ -283,13 +296,15 @@ def main() -> None:
                 contrasts_all.extend(fam)
                 suite_c[f"{unit}|{ref_m}"] = {r["method"]: r for r in fam}
 
-        md.append(f"### Table 1.{len(summary_suites)+1} {sname} (n={n_inst}, budget={b_s:.1f}s, Friedman χ²={chi2:.2f}, p={fp:.3e})\n")
-        md.append("| Method | Mean ± InstSD | SeedStd | vs FAB-DP (bp, 95% CI, Holm-p) | $d_z$ | vs UU (bp, Holm-p) | LNS Steps | Feas | Rank |")
+        prim_unit = "crop" if is_real else "instance"
+        unit_tag = "PRIMARY: n=5 crops" if is_real else f"n={n_inst}"
+        md.append(f"### Table 1.{len(summary_suites)+1} {sname} ({unit_tag}, budget={b_s:.1f}s, Friedman χ²={chi2:.2f} [{('n=15 inst desc.' if is_real else f'n={n_inst}')}], p={fp:.3e})\n")
+        md.append(f"| Method | Mean ± InstSD | SeedStd | vs FAB-DP ({prim_unit}: bp, 95% CI, Holm-p) | $d_z$ | vs UU ({prim_unit}: bp, Holm-p) | LNS Steps | Feas | Rank |")
         md.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
-        summary_suites[sname] = {"n_instances": n_inst, "wall_budget_s": b_s, "friedman_chi2": float(chi2), "friedman_p": float(fp), "methods": {}}
+        summary_suites[sname] = {"n_instances": n_inst, "primary_unit": prim_unit, "wall_budget_s": b_s, "friedman_chi2": float(chi2), "friedman_p": float(fp), "methods": {}}
 
-        cf_fab = suite_c.get("instance|Classical FAB-DP", {})
-        cf_uu = suite_c.get("instance|Frozen DyNA-LNS (UU)", {})
+        cf_fab = suite_c.get(f"{prim_unit}|Classical FAB-DP", {})
+        cf_uu = suite_c.get(f"{prim_unit}|Frozen DyNA-LNS (UU)", {})
         for mi, m in enumerate(present):
             am = agg[sname][m]
             sd_s = "—" if am["seed_std"] is None else f"{am['seed_std']:.5f}"
@@ -317,18 +332,22 @@ def main() -> None:
                 "steps_mean": am["steps_mean"],
                 "ret_s_mean": am["ret_s_mean"],
                 "rank": float(ranks[mi]),
-                "vs_fab_inst": cf_fab.get(m),
-                "vs_uu_inst": cf_uu.get(m),
+                "vs_fab_inst": suite_c.get("instance|Classical FAB-DP", {}).get(m),
+                "vs_uu_inst": suite_c.get("instance|Frozen DyNA-LNS (UU)", {}).get(m),
                 "vs_fab_crop": suite_c.get("crop|Classical FAB-DP", {}).get(m),
                 "vs_uu_crop": suite_c.get("crop|Frozen DyNA-LNS (UU)", {}).get(m),
                 "ovl_mean": am["ovl_mean"],
                 "dist_mean": am["dist_mean"],
             }
         if is_real:
-            cf_fc = suite_c.get("crop|Classical FAB-DP", {})
-            uu_c = cf_fc.get("Frozen DyNA-LNS (UU)")
-            if uu_c is not None:
-                md.append(f"\n> *Real-DEM crop-level sensitivity (`n=5` crops, min exact two-sided Wilcoxon `p=0.0625`)*: `Frozen DyNA-LNS (UU)` vs `FAB-DP` = **`{uu_c['delta_bp']:+.1f} bp`**, CI `[{uu_c['lo_bp']:+.1f}, {uu_c['hi_bp']:+.1f}]`, W/T/L `{uu_c['W']}/{uu_c['T']}/{uu_c['L']}`, Holm-p=`{uu_c['holm_p']:.4g}`.\n")
+            cf_fi = suite_c.get("instance|Classical FAB-DP", {})
+            uu_i = cf_fi.get("Frozen DyNA-LNS (UU)")
+            uu_c = suite_c.get("crop|Classical FAB-DP", {}).get("Frozen DyNA-LNS (UU)")
+            if uu_i is not None and uu_c is not None:
+                md.append(
+                    f"\n> *Real-DEM inference note*: Primary crop-level (`n=5`, min exact two-sided Wilcoxon `p=0.0625`) `UU vs FAB-DP` = **`{uu_c['delta_bp']:+.1f} bp`**, CI `[{uu_c['lo_bp']:+.1f}, {uu_c['hi_bp']:+.1f}]`, W/T/L `{uu_c['W']}/{uu_c['T']}/{uu_c['L']}`, raw p=`{uu_c['raw_p']:.4g}`, Holm-p=`{uu_c['holm_p']:.4g}`. "
+                    f"*Supplementary instance-level (`n=15`, spatially correlated within 1 tile)*: `UU vs FAB-DP` = `{uu_i['delta_bp']:+.1f} bp`, CI `[{uu_i['lo_bp']:+.1f}, {uu_i['hi_bp']:+.1f}]`, W/T/L `{uu_i['W']}/{uu_i['T']}/{uu_i['L']}`, raw p=`{uu_i['raw_p']:.4g}`, Holm-p=`{uu_i['holm_p']:.4g}`.\n"
+                )
         md.append("")
 
     # Table 1B: Same-Batch Real-DEM Flat-Terrain Counterfactual
@@ -336,7 +355,8 @@ def main() -> None:
     cf_data = json.load(open(cf_path, encoding="utf-8")) if os.path.exists(cf_path) else {}
     if cf_data:
         md.append("## Table 1B. Same-Batch Real-DEM Terrain Occlusion Counterfactual (`DEM-Aware` vs `Flat-Blind`)\n")
-        md.append("| Suite | Method | DEM-Aware COS | Flat-Blind Raw | Flat-Blind Reopt | Wasted Effort (%) | Gain vs Raw (bp, n=15 / n=5 crops) | Gain vs Reopt (bp) |")
+        md.append("> *Inference hierarchy*: Crop-level (`n=5`, exact two-sided Wilcoxon, min `p=0.0625`) is **PRIMARY**; instance-level (`n=15`, within-tile correlated) is **supplementary**.\n")
+        md.append("| Suite | Method | DEM-Aware COS | Flat-Blind Raw | Flat-Blind Reopt | Wasted Effort (%) | Gain vs Raw: PRIMARY n=5 crops (bp, p) / supp. n=15 (bp, p) | Gain vs Reopt: n=5 crops / supp. n=15 |")
         md.append("| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |")
         for sname, rows in cf_data.items():
             for tag, pfx in (("Frozen DyNA-LNS (UU)", "uu"), ("Classical FAB-DP", "fab")):
@@ -344,28 +364,44 @@ def main() -> None:
                 raw_v = np.array([r[f"{pfx}_blind_raw_cos"] for r in rows])
                 reo_v = np.array([r[f"{pfx}_blind_reopt_cos"] for r in rows])
                 wst_v = np.array([r[f"{pfx}_wasted_eff_pct"] for r in rows])
-                pi = paired_test(dem_v, raw_v)
                 pc = paired_test(dem_v.reshape(5, 3).mean(1), raw_v.reshape(5, 3).mean(1))
-                pr = paired_test(dem_v, reo_v)
+                pi = paired_test(dem_v, raw_v)
+                prc = paired_test(dem_v.reshape(5, 3).mean(1), reo_v.reshape(5, 3).mean(1))
+                pri = paired_test(dem_v, reo_v)
                 md.append(
                     f"| {sname} | {tag} | {dem_v.mean():.5f} | {raw_v.mean():.5f} | {reo_v.mean():.5f} | "
-                    f"{wst_v.mean():.1f}% | {pi['delta_bp']:+.1f} (p={pi['raw_p']:.3g}) / {pc['delta_bp']:+.1f} (p={pc['raw_p']:.3g}) | {pr['delta_bp']:+.1f} (p={pr['raw_p']:.3g}) |"
+                    f"{wst_v.mean():.1f}% | {pc['delta_bp']:+.1f} (p={pc['raw_p']:.3g}) / {pi['delta_bp']:+.1f} (p={pi['raw_p']:.3g}) | "
+                    f"{prc['delta_bp']:+.1f} (p={prc['raw_p']:.3g}) / {pri['delta_bp']:+.1f} (p={pri['raw_p']:.3g}) |"
                 )
         md.append("")
 
-    # Table 4: Summary of Learned Controllers & Mean-Lead vs Significant-Lead Audit
+    # Table 4: Summary of Mean Leads vs Holm-Significant Leads Across 12 Suites
     md.append("## Table 4. Summary of Mean Leads vs Holm-Significant Leads Across 12 Suites (Primary vs `FAB-DP`, Secondary vs `UU` & `Random`)\n")
-    md.append("> *Important*: 12 suites include repeated Real-DEM tiles at 2s/4s and both original & fresh synthetic suites; they are **not** 12 independent geographic regions. In `Sig > FAB-DP (6 synth inst + 6 Real crop)`, `n=5` crops gives a minimum exact two-sided Wilcoxon `p=0.0625`, so `0/6` Real-DEM crop-level contrasts can reach `<0.05` (all counts there arise from the 6 synthetic suites).\n")
-    md.append("| Method | Mean > FAB-DP | Sig > FAB-DP (inst) | Sig > FAB-DP (6 synth inst + 6 Real crop) | Mean > UU | Sig > UU | Mean > Random | Sig > Random |")
-    md.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
+    md.append("> *Important*: 12 suites include repeated Real-DEM tiles at 2s/4s and both original & fresh synthetic suites; they are **not** 12 independent geographic regions. For Real-DEM, **crop-level (`n=5`, min exact two-sided `p=0.0625`) is PRIMARY**, so `0/6` Real-DEM crop-level contrasts can reach `<0.05`. `Frozen DyNA-LNS (UU)` and `Random-LNS (No-Op3)` have identical uniform sampling distributions under `op3_mode=disable` (implementation-consistency / CRN-parity control).\n")
+    md.append("| Method | Mean > FAB-DP | Sig > FAB-DP (6 synth inst) | Sig > FAB-DP (6 Real crop, PRIMARY) | Sig > FAB-DP (6 Real inst, supp.) | Mean > UU | Sig > UU (primary unit) | Mean > Random | Sig > Random (primary unit) |")
+    md.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
     n_s = len(summary_suites)
     for m in METHOD_ORDER:
         if m == "Classical FAB-DP":
             continue
-        def _cnt(ref: str, real_crop: bool = False) -> Tuple[int, int, int]:
+        def _cnt(ref: str, scope: str = "primary") -> Tuple[int, int, int]:
             ml = sl = sloss = 0
             for sn in summary_suites:
-                u = "crop" if (real_crop and sn.startswith("Real-")) else "instance"
+                is_r = sn.startswith("Real-")
+                if scope == "synth_inst":
+                    if is_r:
+                        continue
+                    u = "instance"
+                elif scope == "real_crop":
+                    if not is_r:
+                        continue
+                    u = "crop"
+                elif scope == "real_inst":
+                    if not is_r:
+                        continue
+                    u = "instance"
+                else:
+                    u = "crop" if is_r else "instance"
                 hit = [r for r in contrasts_all if r["suite"] == sn and r["unit"] == u and r["reference"] == ref and r["method"] == m]
                 if not hit:
                     continue
@@ -377,12 +413,71 @@ def main() -> None:
                 elif r["delta_bp"] < -1e-9 and r["holm_p"] < 0.05:
                     sloss += 1
             return ml, sl, sloss
-        mf, sf, sfl = _cnt("Classical FAB-DP", False)
-        _, sfc, _ = _cnt("Classical FAB-DP", True)
-        mu, su, sul = _cnt("Frozen DyNA-LNS (UU)", False)
-        mr, sr, _ = _cnt("Random-LNS (No-Op3)", False)
-        win_tally[m] = {"vs_fab_mean": mf, "vs_fab_sig_inst": sf, "vs_fab_sig_crop": sfc, "vs_fab_sig_loss": sfl, "vs_uu_mean": mu, "vs_uu_sig": su, "vs_uu_sig_loss": sul}
-        md.append(f"| {m} | {mf}/{n_s} | {sf}/{n_s} (loss {sfl}) | {sfc}/{n_s} | {mu}/{n_s} | {su}/{n_s} (loss {sul}) | {mr}/{n_s} | {sr}/{n_s} |")
+        mf, _, _ = _cnt("Classical FAB-DP", "primary")
+        _, sfs, sfls = _cnt("Classical FAB-DP", "synth_inst")
+        _, sfc, sflc = _cnt("Classical FAB-DP", "real_crop")
+        _, sfi, sfli = _cnt("Classical FAB-DP", "real_inst")
+        mu, su, sul = _cnt("Frozen DyNA-LNS (UU)", "primary")
+        mr, sr, _ = _cnt("Random-LNS (No-Op3)", "primary")
+        win_tally[m] = {
+            "vs_fab_mean": mf,
+            "vs_fab_sig_synth_inst": sfs,
+            "vs_fab_sig_synth_loss": sfls,
+            "vs_fab_sig_real_crop": sfc,
+            "vs_fab_sig_real_inst_supp": sfi,
+            "vs_fab_sig_real_inst_loss_supp": sfli,
+            "vs_uu_mean": mu,
+            "vs_uu_sig_primary": su,
+            "vs_uu_sig_loss_primary": sul,
+        }
+        md.append(
+            f"| {m} | {mf}/{n_s} | {sfs}/6 (loss {sfls}) | {sfc}/6 (loss {sflc}) | {sfi}/6 (loss {sfli}) | "
+            f"{mu}/{n_s} | {su}/{n_s} (loss {sul}) | {mr}/{n_s} | {sr}/{n_s} |"
+        )
+    md.append("")
+
+    # Table 4B: Explicit External Baseline Verification (LNS Variants vs CMV, DACS, NGASP, FAB-Pointwise)
+    ext_refs = ("CMV (ESWA'26)", "DACS", "NGASP (TEVC'26)", "Classical FAB-Pointwise")
+    lns_vars = (
+        "Adaptive-ALNS (Full)",
+        "Random-LNS (No-Op3)",
+        "Heuristic-ALNS (No-Op3)",
+        "Frozen DyNA-LNS (UU)",
+        "Hybrid-Spec-MLP",
+        "Hybrid-Spec-Static",
+        "Hybrid-Spec-GNN",
+    )
+    md.append("## Table 4B. Verified Paired Significance Against All 4 External Baselines (`CMV`, `DACS`, `NGASP`, `FAB-Pointwise`)\n")
+    md.append("> Each cell reports `(6 synth inst sig / 6 Real crop PRIMARY sig / 6 Real inst supp. sig)` and the minimum unadjusted/Holm-adjusted win counts using direct paired two-sided Wilcoxon tests from `paired_contrasts.csv` (Holm adjusted within each `(suite, unit, external_ref)` family of 14 comparators). For Real-DEM `n=5` crops, min exact two-sided `p=0.0625`, so the exact `Real crop` raw-p range is also noted.\n")
+    md.append("| LNS Variant | vs CMV (synth / R-crop / R-inst) | vs DACS (synth / R-crop / R-inst) | vs NGASP (synth / R-crop / R-inst) | vs FAB-Pointwise (synth / R-crop / R-inst) | Real-crop all W/T/L=5/0/0? (max raw p) |")
+    md.append("| :--- | :---: | :---: | :---: | :---: | :---: |")
+    ext_summary: Dict[str, Any] = {}
+    for m in lns_vars:
+        cells = []
+        r_max_raw_p = 0.0
+        r_all_500 = True
+        ext_summary[m] = {}
+        for ref_m in ext_refs:
+            ss = sr_c = sr_i = 0
+            for sn in summary_suites:
+                is_r = sn.startswith("Real-")
+                if not is_r:
+                    r = [x for x in contrasts_all if x["suite"] == sn and x["unit"] == "instance" and x["reference"] == ref_m and x["method"] == m][0]
+                    if r["delta_bp"] > 1e-9 and r["holm_p"] < 0.05:
+                        ss += 1
+                else:
+                    rc = [x for x in contrasts_all if x["suite"] == sn and x["unit"] == "crop" and x["reference"] == ref_m and x["method"] == m][0]
+                    ri = [x for x in contrasts_all if x["suite"] == sn and x["unit"] == "instance" and x["reference"] == ref_m and x["method"] == m][0]
+                    r_max_raw_p = max(r_max_raw_p, float(rc["raw_p"]))
+                    if not (rc["W"] == 5 and rc["L"] == 0):
+                        r_all_500 = False
+                    if rc["delta_bp"] > 1e-9 and rc["holm_p"] < 0.05:
+                        sr_c += 1
+                    if ri["delta_bp"] > 1e-9 and ri["holm_p"] < 0.05:
+                        sr_i += 1
+            cells.append(f"{ss}/6 / {sr_c}/6 / {sr_i}/6")
+            ext_summary[m][ref_m] = {"synth_inst_sig": ss, "real_crop_sig": sr_c, "real_inst_supp_sig": sr_i}
+        md.append(f"| {m} | {' | '.join(cells)} | {'Yes' if r_all_500 else 'No'} (max p={r_max_raw_p:.4g}) |")
     md.append("")
 
     # Table 5: End-to-End Return-Time Overrun Distribution
@@ -396,24 +491,45 @@ def main() -> None:
         md.append(f"| {m} | {np.percentile(ov,50):.1f} | {np.percentile(ov,95):.1f} | {ov.max():.1f} |")
     md.append("")
 
-    # Table 6: Small-scale MILP Optimality Gap Supplement
+    # Table 6: Small-scale MILP Optimality Gap Verification (Unified 15/15 Verified Optima & Dual Bounds)
     milp_p = os.path.join(args.s3_dir, "milp_supplement.json")
+    milp_v_p = os.path.join(args.s3_dir, "milp_verified_bounds.json")
+    arch_js_p = os.path.join("runs", "final_journal", "journal_summary.json")
     milp_data = json.load(open(milp_p, encoding="utf-8")) if os.path.exists(milp_p) else {}
-    if milp_data:
-        md.append("## Table 6. Small-Scale MILP Optimality Gap Verification (`Table 1A: 15/15`, `Table 1B: 13/15` Proven Optimal)\n")
-        md.append("> *Note*: For `Table 1B`, 2/15 instances hit the archived MILP time limit (unproven optimum), so mean per-instance relative gaps vs the archived MILP incumbent can be slightly negative (`-0.03%`) when a heuristic improves on a time-limited incumbent; per-instance mean percentage gap may also differ slightly in sign from `(mean(MILP)-mean(method))/mean(MILP)`.\n")
+    milp_ver = json.load(open(milp_v_p, encoding="utf-8")) if os.path.exists(milp_v_p) else {}
+    arch_js = json.load(open(arch_js_p, encoding="utf-8")) if os.path.exists(arch_js_p) else {}
+    milp_unified: Dict[str, Any] = {}
+    if milp_data and milp_ver and arch_js:
+        md.append("## Table 6. Small-Scale MILP Optimality Gap Verification (Unified Verified 15/15 Optima & Dual Upper Bounds)\n")
+        md.append("> *Unified statistical definition*: Re-running `solve_exact_milp` (`time_limit=180s`, `mip_rel_gap=1e-6`) certifies **15/15 global optima on BOTH `Table 1A` and `Table 1B`** (resolving the prior `Table 1B` instance `13` incumbent `0.220362 → 0.222278`, proven in `30.6s`). Every method (archived and Stage-3) is now scored with **identical formulas**: `Proven Gap` averages `100*(OPT_i - x_i)/OPT_i` over certified optimal instances (`15/15`), and `Dual Gap` averages `100*(UB_i - x_i)/UB_i` over all `15` instances against HiGHS dual upper bounds `UB_i`.\n")
         for tname, blk in milp_data.items():
-            md.append(f"### {tname}\n")
-            md.append("| Method | Mean COS ± Std | Gap vs Archived Exact MILP (%) | Time (s) | Feasible | Source |")
-            md.append("| :--- | :---: | :---: | :---: | :---: | :---: |")
+            vt = milp_ver["tables"][tname]
+            v_insts = vt["instances"]
+            opt_vals = np.array([r["cos"] for r in v_insts], dtype=np.float64)
+            ub_vals = np.array([r["dual_bound_cos"] for r in v_insts], dtype=np.float64)
+            opt_mask = np.array([bool(r["optimal"]) for r in v_insts], dtype=bool)
+            n_opt = int(opt_mask.sum())
+            arch_pi = arch_js["results"][tname]["per_instance_scores"]
+            md.append(f"### {tname} (Verified {n_opt}/15 proven optimal, mean UB={ub_vals.mean():.5f})\n")
+            md.append(f"| Method | Mean COS ± Std | Proven Gap ({n_opt}/15) | Dual Gap (All 15) | Time (s) | Feasible | Source |")
+            md.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: |")
+            milp_unified[tname] = {}
+
+            def _row(label: str, scores_arr: np.ndarray, t_s: float, feas_p: float, src: str) -> None:
+                pg = float(np.mean(100.0 * (opt_vals[opt_mask] - scores_arr[opt_mask]) / np.maximum(opt_vals[opt_mask], 1e-12)))
+                dg = float(np.mean(100.0 * (ub_vals - scores_arr) / np.maximum(ub_vals, 1e-12)))
+                md.append(f"| {label} | {scores_arr.mean():.5f} ± {scores_arr.std(ddof=0):.5f} | {pg:.2f}% | {dg:.2f}% | {t_s:.3f} | {feas_p:.1f}% | {src} |")
+                milp_unified[tname][label] = {"cos_mean": float(scores_arr.mean()), "cos_std": float(scores_arr.std(ddof=0)), "proven_gap_pct": pg, "dual_gap_pct": dg, "n_proven": n_opt, "time_s": float(t_s), "feasible_pct": float(feas_p), "source": src}
+
+            _row("Exact MILP (Verified 15/15)", opt_vals, float(vt["mean_runtime_s"]), 100.0, "MILP-verify (180s)")
             for m_k in ("Exact MILP", "CMV (ESWA'26)", "PDG", "DACS", "NGASP (TEVC'26)", "Unguided A-BSRR", "Static-Prior DyNA", "DyNA-Search (Ours)"):
-                if m_k not in blk["archived_methods"]:
+                if m_k not in blk["archived_methods"] or m_k not in arch_pi:
                     continue
                 rm = blk["archived_methods"][m_k]
-                gap_s = f"{rm.get('proven_opt_gap_pct', 0.0):.2f}%" if rm.get("proven_opt_gap_pct") is not None else "—"
-                md.append(f"| {m_k} | {rm['cos_mean']:.5f} ± {rm['cos_std']:.5f} | {gap_s} | {rm['time_s']:.3f} | {rm['feasible_rate_pct']:.1f}% | archived `final_journal` |")
+                lbl = "Exact MILP (arch. 30s)" if m_k == "Exact MILP" else m_k
+                _row(lbl, np.asarray(arch_pi[m_k], dtype=np.float64), float(rm["time_s"]), float(rm["feasible_rate_pct"]), "archived `final_journal`")
             for m_k, rm in blk["new_methods"].items():
-                md.append(f"| {m_k} | {rm['cos_mean']:.5f} ± {rm['cos_std']:.5f} | {rm['gap_vs_milp_mean_pct']:.2f}% | {rm['time_s']:.3f} | {rm['feasible_pct']:.1f}% | Stage-3 (`R=3`) |")
+                _row(m_k, np.asarray(rm["per_inst_scores"], dtype=np.float64), float(rm["time_s"]), float(rm["feasible_pct"]), "Stage-3 (`R=3`)")
             md.append("")
 
     # Link Stage 1 & 2 reports directly
@@ -424,7 +540,7 @@ def main() -> None:
 
     # Save CSVs & JSON & MD
     open(os.path.join(args.out_dir, "paper_tables.md"), "w", encoding="utf-8").write("\n".join(md) + "\n")
-    json.dump({"suites": summary_suites, "win_tally": win_tally}, open(os.path.join(args.out_dir, "paper_summary.json"), "w", encoding="utf-8"), indent=2)
+    json.dump({"suites": summary_suites, "win_tally": win_tally, "external_baseline_summary": ext_summary, "milp_unified": milp_unified}, open(os.path.join(args.out_dir, "paper_summary.json"), "w", encoding="utf-8"), indent=2)
     with open(os.path.join(args.out_dir, "unified_per_instance.csv"), "w", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, fieldnames=list(csv_rows[0].keys()))
         w.writeheader()
@@ -499,7 +615,7 @@ def main() -> None:
     axR.legend(loc="lower left", frameon=True)
     axL.grid(alpha=0.25, axis="x")
     axR.grid(alpha=0.25, axis="x")
-    fig.suptitle("Paired Mean Differences with Unadjusted 95% Bootstrap CIs (B=20,000)")
+    fig.suptitle("Paired Mean Differences with Unadjusted 95% Bootstrap CIs (B=20,000; Primary: n=5 crops on Real-DEM)")
     fig.savefig(os.path.join(fig_dir, "fig2_paired_forest.pdf"))
     fig.savefig(os.path.join(fig_dir, "fig2_paired_forest.png"), dpi=300)
     plt.close(fig)
@@ -577,24 +693,43 @@ def main() -> None:
         fig.savefig(os.path.join(fig_dir, "fig4_real_dem_occlusion.png"), dpi=300)
         plt.close(fig)
 
-    # Objective Deliverable 10: Discussion, Limitations & Target Journal Assessment
+    # Objective Deliverable 10: Programmatically Grounded Discussion, Limitations & Target Journal Assessment
+    c_stats = {}
+    if os.path.exists(c_json):
+        csum_d = json.load(open(c_json, encoding="utf-8"))
+        for vm in ("w/o Op0", "w/o Op1", "w/o Op2", "with Op3", "Single-DP Only", "w/o Adjoint Guidance", "w/o Incremental Eval", "Classical FAB-DP"):
+            ws = sum(csum_d["suites"][s]["methods"][vm]["vs_full"]["W"] for s in csum_d["suites"])
+            ts = sum(csum_d["suites"][s]["methods"][vm]["vs_full"]["T"] for s in csum_d["suites"])
+            ls = sum(csum_d["suites"][s]["methods"][vm]["vs_full"]["L"] for s in csum_d["suites"])
+            nsig = sum(1 for s in csum_d["suites"] if csum_d["suites"][s]["methods"][vm]["vs_full"]["holm_p"] < 0.05)
+            dvals = [csum_d["suites"][s]["methods"][vm]["vs_full"]["delta_bp"] for s in csum_d["suites"]]
+            c_stats[vm] = (ws, ts, ls, nsig, min(dvals), max(dvals))
+
+    adj_w, adj_t, adj_l, adj_sig, adj_lo, adj_hi = c_stats["w/o Adjoint Guidance"]
+    inc_w, inc_t, inc_l, inc_sig, inc_lo, inc_hi = c_stats["w/o Incremental Eval"]
+    sdp_w, sdp_t, sdp_l, sdp_sig, sdp_lo, sdp_hi = c_stats["Single-DP Only"]
+    op0_w, op0_t, op0_l, op0_sig, _, _ = c_stats["w/o Op0"]
+    op1_w, op1_t, op1_l, op1_sig, _, _ = c_stats["w/o Op1"]
+    op2_w, op2_t, op2_l, op2_sig, _, _ = c_stats["w/o Op2"]
+    op3_w, op3_t, op3_l, op3_sig, _, _ = c_stats["with Op3"]
+    fb_w, fb_t, fb_l, fb_sig, _, _ = c_stats["Classical FAB-DP"]
+
     disc = [
         "# Objective Assessment, Limitations & Journal Positioning (`feat/neural-lns-controller`)\n",
         "## 1. Evidence-Backed Core Contributions\n",
-        "1. **Exact Sparse Forward-Backward Adjoint Sensitivity & Incremental Window Evaluation**: Machine-precision exactness (`0` to `2.89e-15`), `5.64×–11.77×` pure evaluation speedup, `1.65×–2.97×` end-to-end `Op0` speedup, and `5/5` Holm-significant equal-wall-clock wins (`0/1/81` vs non-incremental).\n",
-        "2. **Adjoint-Guided Multi-Neighborhood Search**: Removing backward adjoint guidance `q_t` drops COS by `103–547 bp` (`0/0/82`, `5/5` Holm-significant); restricting to `Single-DP Only` drops COS by `30–163 bp` (`4/5` Holm-significant). In the single-batch 12-suite benchmark (Table 1 & Table 4), all LNS variants beat `Classical FAB-DP` on `10–11/12` suites by mean and `6–10/12` Holm-significantly at instance level (`Heuristic-ALNS` `10/12`, `Random-LNS` `8/12`, `Adaptive-ALNS` `7/12`, `Frozen DyNA-LNS (UU)` `6/12`), while beating all external baselines (`CMV`, `DACS`, `NGASP`, `FAB-Pointwise`) `12/12` Holm-significantly.\n",
-        "3. **Turn-Constrained Multi-Agent Kinematics, MILP Near-Optimality & Real-DEM Evaluation**: `100.0%` trajectory & effort feasibility across all 12 unified suites, `0.00%` gap on `Table 1A` (`15/15` proven optimal) and `0.03%` mean gap on `Table 1B` (`13/15` proven optimal) for `Frozen DyNA-LNS (UU)`, and consistent same-batch DEM-aware vs flat-blind occlusion gains (`Real-A`: `20.1–21.7%` wasted effort, `+282.7 to +335.5 bp` vs raw; `Real-C`: `10.0–11.3%` wasted effort, `+125.7 to +176.3 bp` vs raw; `Real-B`: `5.4–5.6%` wasted effort, `+21.9 to +96.2 bp` vs raw).\n",
+        f"1. **Exact Sparse Forward-Backward Adjoint Sensitivity & Incremental Window Evaluation**: Machine-precision exactness (`0` to `2.89e-15`), `5.64×–11.77×` pure evaluation speedup, `1.65×–2.97×` end-to-end `Op0` speedup, and `{inc_sig}/5` Holm-significant equal-wall-clock wins (`{inc_w}/{inc_t}/{inc_l}`, `{inc_lo:+.1f}` to `{inc_hi:+.1f} bp` vs Full).",
+        f"2. **Adjoint-Guided Multi-Neighborhood Search**: Removing backward adjoint guidance `q_t` drops COS by `{adj_lo:+.1f}` to `{adj_hi:+.1f} bp` (`{adj_w}/{adj_t}/{adj_l}`, `{adj_sig}/5` Holm-significant); restricting to `Single-DP Only` drops COS by `{sdp_lo:+.1f}` to `{sdp_hi:+.1f} bp` (`{sdp_w}/{sdp_t}/{sdp_l}`, `{sdp_sig}/5` Holm-significant). On the 6 synthetic suites (`instance`-level) against all 4 external baselines (`CMV`, `DACS`, `NGASP`, `FAB-Pointwise`), Table 4B directly verifies `6/6` Holm-significant wins for every LNS variant; on the 6 Real-DEM suites (`n=5` crops primary, min exact two-sided `p=0.0625`), `5/0/0` wins occur across every pairing (see Table 4B for exact max raw `p` and supplementary `n=15` Holm counts). Against `Classical FAB-DP`, LNS variants lead by mean on `10–11/12` suites and Holm-significantly on `6–10/12` at instance level (`3–4/6` on synthetic suites; `0/6` on Real-DEM at primary `n=5` crop level due to the `p=0.0625` floor).",
+        "3. **Turn-Constrained Multi-Agent Kinematics, Unified MILP Verification & Real-DEM Evaluation**: `100.0%` trajectory & effort feasibility across all 12 unified suites. Using verified `15/15` exact global optima (`milp_verified_bounds.json`, `time_limit=180s`), both `Table 1A` (`15/15`) and `Table 1B` (`15/15`) share identical Proven-Gap and Dual-Gap definitions across archived and Stage-3 methods (see Table 6). On Real-DEM counterfactuals (Table 1B), `DEM-Aware` cuts wasted effort (`Real-A`: `20.1%–21.7%`, `Real-C`: `10.0%–11.3%`, `Real-B`: `5.4%–5.6%`) with positive mean gains across all 12 rows (`n=5` crop primary `p=0.0625` on `Real-A` and `Real-C`).",
         "\n## 2. Claims That Must Remain Strictly Qualified (Honest Boundaries)\n",
-        "- **Adaptive Operator/Target Bandits, Heuristics & PPO/GNN Controllers**: Stage-1 2×2 ablation (`UU/AU/UA/AA`, `R=3`, CRN) finds no statistically significant equal-time advantage for adaptive operator weighting, conflict-weighted targeting, or temperature adaptation over zero-hyperparameter `UU` (and fixed-step weighted targeting trends slightly negative). In Stage 3, although `Heuristic-ALNS (No-Op3)` achieves slightly more Holm wins vs `FAB-DP` (`10/12` vs `6/12` for `UU`), **no LNS variant (`Random-LNS`, `Heuristic-ALNS`, `Adaptive-ALNS`) or Hybrid neural controller (`MLP`, `Static-GNN`, `Dynamic-GNN`) achieves a single Holm-significant win over `Frozen DyNA-LNS (UU)` or `Random-LNS (No-Op3)` (`0/12`)**; in fact, `Hybrid-Spec-GNN` loses `1/12` Holm-significantly to `UU` (`Real-B_2s`: `-54.7 bp`, `Holm-p=0.0336`). Thus, the gains originate from the shared adjoint-guided multi-neighborhood + incremental evaluation engine, not the outer adaptive or neural policy.\n",
-        "- **Coupled-Pair Operator (`Op2`)**: Substantially beneficial on tightly coupled suites (`Vortex25 -52.4 bp`, `DEM25 -30.8 bp`, `Real-A -23.1 bp`), yet neutral on sparse/tightly constrained `Smooth64` (`+4.9 bp`) and `Real-C` (`-1.0 bp`). Report strictly as a scene-dependent coupling mechanism.\n",
-        "- **Large-Scale `100×100` (`K=8, 8s`) & Legacy `DyNA-Search` Heavy Warmstart**: All LNS variants (`UU`, `Random-LNS`, `Heuristic-ALNS`, `Adaptive-ALNS`, `Hybrid-Spec-*`) lose Holm-significantly to `Classical FAB-DP` on `ZeroShot_100x100_8s` (`-81.1` to `-126.0 bp`), where multi-sweep DP warmstart (`dp_warmstart_frac=0.58`) scales more efficiently under tight per-step time budgets. Notably, legacy `DyNA-Search` ranks #1 on `ZeroShot_100x100_8s` (`0.26216`, `+10.2 bp` vs `FAB-DP`, `Holm-p=0.0273`) and `Vortex25_Fresh_2s` (`0.61722`, `+77.1 bp` vs `FAB-DP`, `Holm-p=9.54e-5`), but loses Holm-significantly to `UU` on `6/12` suites (`Real-A/B/C`, `Vortex25_2s`, `-52` to `-149 bp`) and incurs large non-preemptive tail overruns (`p95=556 ms`, `max=721 ms`; `Static-Prior` `p95=1017 ms`, `max=1656 ms`).\n",
-        "- **Real-DEM Statistical Power & Simulation Scope**: Each Mapzen group uses 5 crops from a single HGT tile (`n=5` crops -> minimum exact two-sided Wilcoxon `p=0.0625`, so `0/6` Real-DEM crop-level tests reach `<0.05`; spatial correlation remains). Target priors, Markov drift, sensing weights, and UAV kinematics are simulated.\n",
-        "- **Non-Preemptive Return Times**: Equal-time COS strictly scores the last accepted feasible plan before `wall_budget_s`; actual return times carry non-preemptive Numba tail overruns reported explicitly in Table 5 (`LNS` variants: median `5.0–5.3 ms`, `p95=32.9–40.7 ms`, `max=181.9–331.2 ms`; `FAB-DP`: `p95=84.6 ms`, `max=323.2 ms`).\n",
-        "- **Non-Independent Suite Tally**: The 12 suites include repeated Real-DEM tiles at 2s/4s and both original and fresh synthetic suites; they are not 12 independent geographic regions.\n",
-        "\n## 3. Target Journal Recommendation\n",
-        "- **Primary Fit (`ESWA` / `ASOC` / `EAAI`)**: Strong fit for exact adjoint sensitivity + incremental window evaluation + turn-constrained multi-neighborhood optimization + real-DEM counterfactual + rigorous negative-result study of adaptive bandits and neural LNS controllers.\n",
-        "- **Secondary Fit (`SWEVO` / `IEEE T-ASE`)**: Feasible after emphasizing search-operator mechanics and adding multiple independent geographic DEM tiles if reviewers require broader geospatial generalization.\n",
-        "- **`IEEE TEVC`**: Higher risk without either closing the `100×100` gap against `FAB-DP`/`DyNA-Search` (e.g., coarse/hierarchical screening, paused Plan B) or demonstrating a clear learning-based advantage.\n",
+        f"- **Operator-Level Ablations (`Op0/Op1/Op2/Op3`)**: Under frozen `UU` (`R=3`), only `w/o Op0` (`{op0_w}/{op0_t}/{op0_l}`, `{op0_sig}/5` Holm-sig) and `with Op3` (`{op3_w}/{op3_t}/{op3_l}`, `{op3_sig}/5` Holm-sig, worse on `Real-A_2s`) cross Holm `<0.05`. Neither `w/o Op1` (`{op1_w}/{op1_t}/{op1_l}`, `{op1_sig}/5`) nor **`w/o Op2` (`{op2_w}/{op2_t}/{op2_l}`, `{op2_sig}/5` Holm-sig; `Vortex25_2s` `Holm-p=0.0515`, `DEM25_2s` `0.194`)** achieves Holm significance on any suite. Frame `Op2` strictly as a scene-dependent dual-agent coupling extension rather than a proven standalone Holm-significant contributor. (By comparison, `Classical FAB-DP` vs Full is `{fb_w}/{fb_t}/{fb_l}`, `{fb_sig}/5` Holm-sig.)",
+        "- **`Frozen DyNA-LNS (UU)` vs `Random-LNS (No-Op3)` Equivalence**: Under `op3_mode=disable` and `temp_sel=uniform`, both policies sample `(op, tgt, temp)` from **identical uniform distributions**, differing only in PRNG consumption (`_cdf_pick` on `rng.random(3)` vs `rng.choice`/`rng.integers`). Treat `UU` vs `Random-LNS` purely as an **implementation-consistency / CRN-parity control**, not two distinct algorithms.",
+        "- **Adaptive Bandits, Heuristics & PPO/GNN Controllers**: Stage-1 2×2 ablation (`UU/AU/UA/AA`, `R=3`, CRN) finds no statistically significant equal-time advantage for adaptive operator weighting, conflict-weighted targeting, or temperature adaptation over zero-hyperparameter `UU`. In Stage 3, **no LNS variant or Hybrid neural controller achieves a single Holm-significant win over `Frozen DyNA-LNS (UU)` or `Random-LNS (No-Op3)` (`0/12` on primary units)**, and `Hybrid-Spec-GNN` loses `1/12` at instance level on `Real-B_2s` (`-54.7 bp`, `Holm-p=0.0336`; crop-level reported in `paired_contrasts.csv`).",
+        "- **Large-Scale `100×100` (`K=8, 8s`) & Legacy `DyNA-Search`**: All LNS variants lose Holm-significantly to `Classical FAB-DP` on `ZeroShot_100x100_8s` (`-81.1` to `-126.0 bp`), whereas legacy `DyNA-Search` (`dp_warmstart_frac=0.58`) ranks #1 on `ZeroShot_100x100_8s` (`0.26216`, `+10.2 bp` vs `FAB-DP`, `Holm-p=0.0273`) and `Vortex25_Fresh_2s` (`0.61722`, `+77.1 bp` vs `FAB-DP`, `Holm-p=9.54e-5`), at the cost of large losses vs `UU` on `Real-A/B/C` and heavy tail overruns (`p95=556.2 ms`, `max=720.7 ms`; LNS variants: `p95=32.9–40.7 ms`).",
+        "- **Real-DEM Statistical Power & Simulation Scope**: Each Mapzen group uses 5 crops from a single HGT tile; **crop-level (`n=5`, min exact two-sided `p=0.0625`) is primary** and instance-level (`n=15`) is supplementary only. Target priors, Markov drift, sensing weights, and UAV kinematics are simulated. The 12 suites include repeated tiles at 2s/4s and same-distribution fresh suites, not 12 independent geographic regions.",
+        "\n## 3. Target Journal Recommendation (`ESWA` Primary)\n",
+        "- **Primary Target: *Expert Systems with Applications* (`ESWA`)**: Strong fit for exact sparse adjoint sensitivity, exact incremental window evaluation, turn-constrained multi-neighborhood search, verified `15/15` small-scale MILP benchmarks, Real-DEM occlusion counterfactuals, and an honest negative-result study showing why outer adaptive/neural policies do not beat uniform selection over strong mathematical operators.",
+        "- **Secondary Options (`ASOC` / `EAAI` / `SWEVO` / `IEEE T-ASE`)**: Suitable backups; multi-tile DEM expansion is the highest-leverage addition if reviewers request broader geospatial inference beyond `n=5` crops per tile.",
+        "- **`IEEE TEVC`**: Higher risk without either closing the `100×100` gap against `FAB-DP`/`DyNA-Search` or showing a clear neural advantage.\n",
     ]
     open(os.path.join(args.out_dir, "journal_discussion.md"), "w", encoding="utf-8").write("\n".join(disc) + "\n")
     print(f"[Stage 4] Generated tables, CSVs, discussion, and 4 PDF/PNG figures in {args.out_dir}", flush=True)

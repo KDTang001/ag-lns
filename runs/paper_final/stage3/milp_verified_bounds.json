@@ -1,0 +1,354 @@
+{
+  "time_limit_s": 180.0,
+  "mip_rel_gap": 1e-06,
+  "tables": {
+    "Table1A_MILP_5x5_K1_T5_Q2": {
+      "n_instances": 15,
+      "n_proven_optimal": 15,
+      "mean_cos": 0.1943417823485693,
+      "mean_dual_bound": 0.19434183760062423,
+      "mean_runtime_s": 13.29151604307505,
+      "instances": [
+        {
+          "tname": "Table1A_MILP_5x5_K1_T5_Q2",
+          "idx": 0,
+          "seed": 7000,
+          "cos": 0.16321858162895375,
+          "dual_bound_cos": 0.16321858162895608,
+          "gap_pct": 1.4284331651729108e-12,
+          "optimal": true,
+          "runtime_s": 12.46215088001918,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1A_MILP_5x5_K1_T5_Q2",
+          "idx": 1,
+          "seed": 7001,
+          "cos": 0.17237250553239636,
+          "dual_bound_cos": 0.1723725055323968,
+          "gap_pct": 2.576334366541987e-13,
+          "optimal": true,
+          "runtime_s": 3.81496057996992,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1A_MILP_5x5_K1_T5_Q2",
+          "idx": 2,
+          "seed": 7002,
+          "cos": 0.12952038037885427,
+          "dual_bound_cos": 0.1295203803788545,
+          "gap_pct": 1.714360352212819e-13,
+          "optimal": true,
+          "runtime_s": 10.309661425068043,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1A_MILP_5x5_K1_T5_Q2",
+          "idx": 3,
+          "seed": 7003,
+          "cos": 0.15959358460911244,
+          "dual_bound_cos": 0.15959358954853964,
+          "gap_pct": 3.0950035114584068e-06,
+          "optimal": true,
+          "runtime_s": 8.046744602033868,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1A_MILP_5x5_K1_T5_Q2",
+          "idx": 4,
+          "seed": 7004,
+          "cos": 0.2332884760067766,
+          "dual_bound_cos": 0.23328847600677682,
+          "gap_pct": 9.518027153582207e-14,
+          "optimal": true,
+          "runtime_s": 10.900036065024324,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1A_MILP_5x5_K1_T5_Q2",
+          "idx": 5,
+          "seed": 7005,
+          "cos": 0.19446946510683905,
+          "dual_bound_cos": 0.194469465117599,
+          "gap_pct": 5.532975822838257e-09,
+          "optimal": true,
+          "runtime_s": 11.165885547059588,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1A_MILP_5x5_K1_T5_Q2",
+          "idx": 6,
+          "seed": 7006,
+          "cos": 0.29027623460221597,
+          "dual_bound_cos": 0.2902762346022161,
+          "gap_pct": 3.82471209241971e-14,
+          "optimal": true,
+          "runtime_s": 22.672216076985933,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1A_MILP_5x5_K1_T5_Q2",
+          "idx": 7,
+          "seed": 7007,
+          "cos": 0.24241079957249168,
+          "dual_bound_cos": 0.24241091176182916,
+          "gap_pct": 4.628064663892565e-05,
+          "optimal": true,
+          "runtime_s": 11.810325909988023,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1A_MILP_5x5_K1_T5_Q2",
+          "idx": 8,
+          "seed": 7008,
+          "cos": 0.20990126373153395,
+          "dual_bound_cos": 0.20990126373153395,
+          "gap_pct": 0.0,
+          "optimal": true,
+          "runtime_s": 16.091680933954194,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1A_MILP_5x5_K1_T5_Q2",
+          "idx": 9,
+          "seed": 7009,
+          "cos": 0.19400215572055524,
+          "dual_bound_cos": 0.19400215572057844,
+          "gap_pct": 1.1960517205842824e-11,
+          "optimal": true,
+          "runtime_s": 16.55608889006544,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1A_MILP_5x5_K1_T5_Q2",
+          "idx": 10,
+          "seed": 7010,
+          "cos": 0.15779679636348087,
+          "dual_bound_cos": 0.15779750800475212,
+          "gap_pct": 0.0004509838464771378,
+          "optimal": true,
+          "runtime_s": 5.748897589044645,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1A_MILP_5x5_K1_T5_Q2",
+          "idx": 11,
+          "seed": 7011,
+          "cos": 0.1895001844775579,
+          "dual_bound_cos": 0.18950018447755868,
+          "gap_pct": 4.101083697518212e-13,
+          "optimal": true,
+          "runtime_s": 19.532431837986223,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1A_MILP_5x5_K1_T5_Q2",
+          "idx": 12,
+          "seed": 7012,
+          "cos": 0.19702346364226386,
+          "dual_bound_cos": 0.19702346364226453,
+          "gap_pct": 3.380987230965511e-13,
+          "optimal": true,
+          "runtime_s": 15.850856248987839,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1A_MILP_5x5_K1_T5_Q2",
+          "idx": 13,
+          "seed": 7013,
+          "cos": 0.1899554229454372,
+          "dual_bound_cos": 0.18995542294543744,
+          "gap_pct": 1.1689300651806666e-13,
+          "optimal": true,
+          "runtime_s": 17.012758519966155,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1A_MILP_5x5_K1_T5_Q2",
+          "idx": 14,
+          "seed": 7014,
+          "cos": 0.19179742091007057,
+          "dual_bound_cos": 0.19179742091007068,
+          "gap_pct": 5.788519049720247e-14,
+          "optimal": true,
+          "runtime_s": 17.398045539972372,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        }
+      ]
+    },
+    "Table1B_MILP_5x5_K2_T4_Q1": {
+      "n_instances": 15,
+      "n_proven_optimal": 15,
+      "mean_cos": 0.20507157794098768,
+      "mean_dual_bound": 0.20507164365875247,
+      "mean_runtime_s": 14.630275972738552,
+      "instances": [
+        {
+          "tname": "Table1B_MILP_5x5_K2_T4_Q1",
+          "idx": 0,
+          "seed": 7100,
+          "cos": 0.15349501291955003,
+          "dual_bound_cos": 0.15349501291955148,
+          "gap_pct": 9.402845763915134e-13,
+          "optimal": true,
+          "runtime_s": 5.932499760063365,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1B_MILP_5x5_K2_T4_Q1",
+          "idx": 1,
+          "seed": 7101,
+          "cos": 0.13850089953746514,
+          "dual_bound_cos": 0.13850089953746514,
+          "gap_pct": 0.0,
+          "optimal": true,
+          "runtime_s": 11.11150103295222,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1B_MILP_5x5_K2_T4_Q1",
+          "idx": 2,
+          "seed": 7102,
+          "cos": 0.22137203191367782,
+          "dual_bound_cos": 0.22137203191367782,
+          "gap_pct": 0.0,
+          "optimal": true,
+          "runtime_s": 6.485329879913479,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1B_MILP_5x5_K2_T4_Q1",
+          "idx": 3,
+          "seed": 7103,
+          "cos": 0.19125653513951035,
+          "dual_bound_cos": 0.19125752090597647,
+          "gap_pct": 0.0005154131777156651,
+          "optimal": true,
+          "runtime_s": 13.978186917025596,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1B_MILP_5x5_K2_T4_Q1",
+          "idx": 4,
+          "seed": 7104,
+          "cos": 0.25265800363993285,
+          "dual_bound_cos": 0.25265800363993285,
+          "gap_pct": 0.0,
+          "optimal": true,
+          "runtime_s": 16.694815882015973,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1B_MILP_5x5_K2_T4_Q1",
+          "idx": 5,
+          "seed": 7105,
+          "cos": 0.19968094942309578,
+          "dual_bound_cos": 0.19968094942309578,
+          "gap_pct": 0.0,
+          "optimal": true,
+          "runtime_s": 8.518152932054363,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1B_MILP_5x5_K2_T4_Q1",
+          "idx": 6,
+          "seed": 7106,
+          "cos": 0.18497966073168848,
+          "dual_bound_cos": 0.1849796607316886,
+          "gap_pct": 6.001865395544894e-14,
+          "optimal": true,
+          "runtime_s": 8.57342777797021,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1B_MILP_5x5_K2_T4_Q1",
+          "idx": 7,
+          "seed": 7107,
+          "cos": 0.3621601074329075,
+          "dual_bound_cos": 0.3621601074329075,
+          "gap_pct": 0.0,
+          "optimal": true,
+          "runtime_s": 32.29839992697816,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1B_MILP_5x5_K2_T4_Q1",
+          "idx": 8,
+          "seed": 7108,
+          "cos": 0.11410164148338708,
+          "dual_bound_cos": 0.11410164148338742,
+          "gap_pct": 2.9190369486142733e-13,
+          "optimal": true,
+          "runtime_s": 12.870243069017306,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1B_MILP_5x5_K2_T4_Q1",
+          "idx": 9,
+          "seed": 7109,
+          "cos": 0.21010947240625266,
+          "dual_bound_cos": 0.21010947240625266,
+          "gap_pct": 0.0,
+          "optimal": true,
+          "runtime_s": 27.80518695001956,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1B_MILP_5x5_K2_T4_Q1",
+          "idx": 10,
+          "seed": 7110,
+          "cos": 0.2419334075767695,
+          "dual_bound_cos": 0.24193340757676973,
+          "gap_pct": 9.177922435311983e-14,
+          "optimal": true,
+          "runtime_s": 8.01112457702402,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1B_MILP_5x5_K2_T4_Q1",
+          "idx": 11,
+          "seed": 7111,
+          "cos": 0.21272186003844085,
+          "dual_bound_cos": 0.21272186003844096,
+          "gap_pct": 5.219129921224496e-14,
+          "optimal": true,
+          "runtime_s": 14.38205801602453,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1B_MILP_5x5_K2_T4_Q1",
+          "idx": 12,
+          "seed": 7112,
+          "cos": 0.14705641684964765,
+          "dual_bound_cos": 0.14705641684965232,
+          "gap_pct": 3.1708488506101407e-12,
+          "optimal": true,
+          "runtime_s": 5.484325669007376,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1B_MILP_5x5_K2_T4_Q1",
+          "idx": 13,
+          "seed": 7113,
+          "cos": 0.22227761001196433,
+          "dual_bound_cos": 0.22227761001196433,
+          "gap_pct": 0.0,
+          "optimal": true,
+          "runtime_s": 30.615114341955632,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        },
+        {
+          "tname": "Table1B_MILP_5x5_K2_T4_Q1",
+          "idx": 14,
+          "seed": 7114,
+          "cos": 0.22377006001052469,
+          "dual_bound_cos": 0.2237700600105248,
+          "gap_pct": 4.961445800984002e-14,
+          "optimal": true,
+          "runtime_s": 16.69377285905648,
+          "status_msg": "Optimization terminated successfully. (HiGHS Status 7: Optimal)"
+        }
+      ]
+    }
+  }
+}
