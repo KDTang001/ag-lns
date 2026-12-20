@@ -636,6 +636,47 @@ def _repopulate_cache_preserving_paths(inst: SparseSearchInstance, plan: PlanSta
         plan.cos = float(np.dot(inst.step_weights(), ((1.0 - plan.S) * plan.b).sum(axis=1)))
 
 
+def _reset_myopic_q(inst: SparseSearchInstance, plan: PlanState) -> None:
+    plan.q = np.broadcast_to(inst.step_weights()[:, None], (inst.horizon, inst.num_cells)).copy()
+
+
+def _refresh_guidance_after_strip(
+    inst: SparseSearchInstance,
+    work: PlanState,
+    t_a: int,
+    q_start: int,
+    use_adjoint_q: bool,
+    use_incremental_eval: bool,
+) -> None:
+    if use_incremental_eval:
+        retreat_window_q(inst, work, t_a, q_start, use_adjoint_q=use_adjoint_q)
+    else:
+        _repopulate_cache_preserving_paths(inst, work)
+        if not use_adjoint_q:
+            _reset_myopic_q(inst, work)
+
+
+def _score_cand_state(
+    inst: SparseSearchInstance,
+    work: PlanState,
+    t_a: int,
+    t_b: int,
+    ws_local: LNSWorkspace,
+    use_adjoint_q: bool,
+    use_incremental_eval: bool,
+) -> float:
+    """Return exact global COS while keeping guidance buffer `work.q` faithful to `use_adjoint_q`."""
+    if not use_incremental_eval:
+        _repopulate_cache_preserving_paths(inst, work)
+        if not use_adjoint_q:
+            _reset_myopic_q(inst, work)
+        return float(work.cos)
+    if use_adjoint_q:
+        return eval_window_cos(inst, work, t_a, t_b, ws_local)
+    sync_accepted_window(inst, work, t_a, t_b, ws_local, use_adjoint_q=False)
+    return float(work.cos)
+
+
 def execute_lns_operator(
     inst: SparseSearchInstance,
     ws: LNSWorkspace,
@@ -649,6 +690,7 @@ def execute_lns_operator(
     continuous_effort: bool = False,
     uniform_effort: bool = False,
     use_adjoint_q: bool = True,
+    use_incremental_eval: bool = True,
     forced_pair_order: Optional[int] = None,
 ) -> Tuple[Optional[PlanState], float, Tuple[int, int]]:
     """Execute one pure mathematical LNS operator without mutating `current_plan`.
@@ -694,10 +736,21 @@ def execute_lns_operator(
 
             q_start = min(T - 1, t_b) if is_bridge else (T - 1)
             last_sample = (t_b - 1) if is_bridge else t_b
+            need_full_snap = (not use_incremental_eval) or (not use_adjoint_q)
             tr_snap = ws_local.snapshot_window(work, t_a, t_b)
+            b_full_save = work.b.copy() if need_full_snap else None
+            q_full_save = work.q.copy() if need_full_snap else None
+            pref_save = ws_local.prefix_cos.copy() if need_full_snap else None
+
+            def _restore_trial() -> None:
+                ws_local.restore_window(work, tr_snap)
+                if need_full_snap:
+                    work.b[:] = b_full_save
+                    work.q[:] = q_full_save
+                    ws_local.prefix_cos[:] = pref_save
 
             _strip_agent_window(inst, work, k, t_a + 1, last_sample)
-            retreat_window_q(inst, work, t_a, q_start, use_adjoint_q=use_adjoint_q)
+            _refresh_guidance_after_strip(inst, work, t_a, q_start, use_adjoint_q, use_incremental_eval)
 
             ok = _rollout_agent_window(
                 inst, work, pheromone, k, t_a, t_b, is_bridge, rng,
@@ -706,26 +759,26 @@ def execute_lns_operator(
                 use_adjoint_q=use_adjoint_q,
             )
             if not ok:
-                ws_local.restore_window(work, tr_snap)
+                _restore_trial()
                 continue
-            eval_window_cos(inst, work, t_a, t_b, ws_local)
-            retreat_window_q(inst, work, t_a, q_start, use_adjoint_q=use_adjoint_q)
+            _score_cand_state(inst, work, t_a, t_b, ws_local, use_adjoint_q, use_incremental_eval)
+            _refresh_guidance_after_strip(inst, work, t_a, q_start, use_adjoint_q, use_incremental_eval)
 
             fba_bsrr_window(
                 inst, work, t_a, t_b, agent_ids=repair_agents,
                 max_sweeps=2, continuous_effort=continuous_effort,
                 uniform_effort=uniform_effort, use_adjoint_q=use_adjoint_q,
-                sync_full_cache=False, rng=rng, deadline=deadline, ws=ws_local,
+                sync_full_cache=(not use_incremental_eval), rng=rng, deadline=deadline, ws=ws_local,
             )
-            tr_cos = eval_window_cos(inst, work, t_a, t_b, ws_local)
+            tr_cos = _score_cand_state(inst, work, t_a, t_b, ws_local, use_adjoint_q, use_incremental_eval)
             if inst.max_turn_deg is not None and not check_trajectory_feasibility(inst, work.paths).feasible:
-                ws_local.restore_window(work, tr_snap)
+                _restore_trial()
                 continue
             if tr_cos > best_trial_cos:
                 best_trial_cos = tr_cos
                 best_trial_snap = ws_local.snapshot_window(work, t_a, t_b)
                 best_win = (t_a, t_b)
-            ws_local.restore_window(work, tr_snap)
+            _restore_trial()
 
         dt = max(0.0, time.perf_counter() - t0)
         if best_trial_snap is None:
@@ -835,7 +888,7 @@ def execute_lns_operator(
         # Strip BOTH k1 and k2 inside (t_a .. last_sample] and explicitly zero both effort slices
         _strip_agent_window(inst, work, first, t_a + 1, last_sample)
         _strip_agent_window(inst, work, second, t_a + 1, last_sample)
-        retreat_window_q(inst, work, t_a, q_start, use_adjoint_q=use_adjoint_q)
+        _refresh_guidance_after_strip(inst, work, t_a, q_start, use_adjoint_q, use_incremental_eval)
 
         ok1 = _rollout_agent_window(
             inst, work, pheromone, first, t_a, t_b, is_bridge, rng,
@@ -845,9 +898,9 @@ def execute_lns_operator(
         )
         if not ok1:
             return None, max(0.0, time.perf_counter() - t0), (t_a, t_b)
-        # Sync b[t_a..t_b] and q[q_start..t_a] after first commits so second sees first's coverage
-        eval_window_cos(inst, work, t_a, t_b, ws_local)
-        retreat_window_q(inst, work, t_a, q_start, use_adjoint_q=use_adjoint_q)
+        # Sync b and q after first commits so second sees first's coverage
+        _score_cand_state(inst, work, t_a, t_b, ws_local, use_adjoint_q, use_incremental_eval)
+        _refresh_guidance_after_strip(inst, work, t_a, q_start, use_adjoint_q, use_incremental_eval)
 
         ok2 = _rollout_agent_window(
             inst, work, pheromone, second, t_a, t_b, is_bridge, rng,
@@ -857,16 +910,16 @@ def execute_lns_operator(
         )
         if not ok2:
             return None, max(0.0, time.perf_counter() - t0), (t_a, t_b)
-        eval_window_cos(inst, work, t_a, t_b, ws_local)
-        retreat_window_q(inst, work, t_a, q_start, use_adjoint_q=use_adjoint_q)
+        _score_cand_state(inst, work, t_a, t_b, ws_local, use_adjoint_q, use_incremental_eval)
+        _refresh_guidance_after_strip(inst, work, t_a, q_start, use_adjoint_q, use_incremental_eval)
 
         fba_bsrr_window(
             inst, work, t_a, t_b, agent_ids=[first, second],
             max_sweeps=2, continuous_effort=continuous_effort,
             uniform_effort=uniform_effort, use_adjoint_q=use_adjoint_q,
-            sync_full_cache=False, rng=rng, deadline=deadline, ws=ws_local,
+            sync_full_cache=(not use_incremental_eval), rng=rng, deadline=deadline, ws=ws_local,
         )
-        work.cos = eval_window_cos(inst, work, t_a, t_b, ws_local)
+        work.cos = _score_cand_state(inst, work, t_a, t_b, ws_local, use_adjoint_q, use_incremental_eval)
         if inst.max_turn_deg is not None and not check_trajectory_feasibility(inst, work.paths).feasible:
             return None, max(0.0, time.perf_counter() - t0), (t_a, t_b)
         return work, max(0.0, time.perf_counter() - t0), (t_a, t_b)

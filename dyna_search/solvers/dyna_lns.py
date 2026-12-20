@@ -33,6 +33,8 @@ from .lns_ops import (
     OP_SINGLE_DP,
     CandidateWindow,
     LNSAcceptanceCriterion,
+    _repopulate_cache_preserving_paths,
+    _reset_myopic_q,
     execute_lns_operator,
     generate_candidate_windows,
     valid_action_masks,
@@ -157,6 +159,84 @@ class AdaptiveALNSPolicy:
             self._seg_steps = 0
 
 
+def _cdf_pick(weights: np.ndarray, u: float) -> int:
+    cdf = np.cumsum(np.maximum(weights.astype(np.float64), 0.0))
+    tot = float(cdf[-1])
+    if tot <= 0.0:
+        return 0
+    idx = int(np.searchsorted(cdf, float(u) * tot, side="right"))
+    return min(idx, len(weights) - 1)
+
+
+class FactorizedALNSPolicy(AdaptiveALNSPolicy):
+    """Deconfounded 2x2 (+ temperature) ALNS policy supporting CRN matched quantiles."""
+
+    def __init__(
+        self,
+        cfg: Optional[ALNSConfig] = None,
+        op_sel: str = "adaptive",
+        tgt_sel: str = "adaptive",
+        temp_sel: str = "uniform",
+        crn_draws: Optional[np.ndarray] = None,
+    ) -> None:
+        super().__init__(cfg)
+        if op_sel not in ("uniform", "adaptive"):
+            raise ValueError(f"Unknown op_sel={op_sel!r}")
+        if tgt_sel not in ("uniform", "adaptive"):
+            raise ValueError(f"Unknown tgt_sel={tgt_sel!r}")
+        if temp_sel not in ("uniform", "adaptive"):
+            raise ValueError(f"Unknown temp_sel={temp_sel!r}")
+        self.op_sel = str(op_sel)
+        self.tgt_sel = str(tgt_sel)
+        self.temp_sel = str(temp_sel)
+        self.crn_draws = crn_draws
+        self._draw_idx = 0
+
+    def select_action(
+        self,
+        op_mask: np.ndarray,
+        tgt_masks: np.ndarray,
+        candidates: List[CandidateWindow],
+        stag_cnt: int,
+        rng: np.random.Generator,
+    ) -> Tuple[int, int, int]:
+        if self.crn_draws is not None and self._draw_idx < len(self.crn_draws):
+            u, v, w = self.crn_draws[self._draw_idx]
+        else:
+            u, v, w = rng.random(3)
+        self._draw_idx += 1
+
+        if self.op_sel == "adaptive":
+            p_op = self.op_probabilities(op_mask, stag_cnt)
+        else:
+            m = op_mask.astype(np.float64)
+            p_op = m / max(float(m.sum()), 1.0)
+        op_id = _cdf_pick(p_op, float(u))
+
+        valid_tgts = np.nonzero(tgt_masks[op_id])[0]
+        if len(valid_tgts) == 1:
+            tgt_idx = int(valid_tgts[0])
+        else:
+            if self.tgt_sel == "adaptive":
+                scores = np.empty(len(valid_tgts), dtype=np.float64)
+                for j, ci in enumerate(valid_tgts):
+                    c = candidates[int(ci)]
+                    heuristic_prior = 0.5 + float(c.conflict_score) + float(c.residual_gap)
+                    scores[j] = float(self.tier_weights[c.tier]) * max(heuristic_prior, 0.05)
+            else:
+                scores = np.ones(len(valid_tgts), dtype=np.float64)
+            tgt_idx = int(valid_tgts[_cdf_pick(scores, float(v))])
+
+        if self.temp_sel == "adaptive":
+            p_temp = _floor_probs(
+                self.temp_weights, np.ones(NUM_TEMP_TIERS, dtype=bool), self.cfg.p_min, total_mass=1.0
+            )
+            temp_idx = _cdf_pick(p_temp, float(w))
+        else:
+            temp_idx = min(NUM_TEMP_TIERS - 1, int(float(w) * NUM_TEMP_TIERS))
+        return op_id, tgt_idx, temp_idx
+
+
 class HeuristicALNSPolicy:
     """Fixed stagnation-gated heuristic selector sharing identical operators and acceptance."""
 
@@ -261,6 +341,13 @@ def solve_dyna_lns(
     escape_min_rem_frac: float = 0.25,
     hybrid_stag_trig: int = 2,
     hybrid_cooldown: int = 2,
+    use_adjoint_q: bool = True,
+    use_incremental_eval: bool = True,
+    op_sel: str = "adaptive",
+    tgt_sel: str = "adaptive",
+    temp_sel: str = "uniform",
+    crn_draws: Optional[np.ndarray] = None,
+    track_diversity: bool = False,
 ) -> Tuple[PlanState, List[float], Dict[str, Any]]:
     """Run unified LNS search with shared operators, warmstart, and strict budget accounting.
 
@@ -296,6 +383,7 @@ def solve_dyna_lns(
         inst,
         max_sweeps=1,
         polish=False,
+        use_adjoint_q=bool(use_adjoint_q),
         dp_deadline=dp_dl,
         rng=rng,
         budget=budget,
@@ -305,14 +393,20 @@ def solve_dyna_lns(
     pheromone.update(best_warm)
 
     current_plan = best_warm.clone(copy_cache=True)
+    if not use_adjoint_q:
+        _reset_myopic_q(inst, current_plan)
     ws = LNSWorkspace.from_plan(inst, current_plan)
     accept = LNSAcceptanceCriterion(tol_max=float(tol_max), cos_init=warmstart_cos)
 
     is_hybrid = mode in ("hybrid_alns_mlp", "hybrid_alns_static", "hybrid_alns_gnn")
     is_mlp_mode = mode in ("mlp_ppo", "hybrid_alns_mlp")
     is_static_gnn_mode = mode in ("neural_static", "hybrid_alns_static")
-    if mode == "adaptive_alns" or is_hybrid:
-        classical_pol: Optional[Any] = AdaptiveALNSPolicy(alns_cfg)
+    if mode == "factorized_alns":
+        classical_pol: Optional[Any] = FactorizedALNSPolicy(
+            alns_cfg, op_sel=op_sel, tgt_sel=tgt_sel, temp_sel=temp_sel, crn_draws=crn_draws
+        )
+    elif mode == "adaptive_alns" or is_hybrid:
+        classical_pol = AdaptiveALNSPolicy(alns_cfg)
     elif mode == "heuristic_alns":
         classical_pol = HeuristicALNSPolicy()
     elif mode == "random_lns":
@@ -338,6 +432,12 @@ def solve_dyna_lns(
     }
     op_counts: Dict[int, int] = {0: 0, 1: 0, 2: 0, 3: 0}
     op_accepts: Dict[int, int] = {0: 0, 1: 0, 2: 0, 3: 0}
+    op_best_hits: Dict[int, int] = {0: 0, 1: 0, 2: 0, 3: 0}
+    op_dt_sum: Dict[int, float] = {0: 0.0, 1: 0.0, 2: 0.0, 3: 0.0}
+    op_best_gain_sum: Dict[int, float] = {0: 0.0, 1: 0.0, 2: 0.0, 3: 0.0}
+    div_actions: List[Tuple[int, int, int, str, int, int]] = []
+    div_windows: List[Tuple[int, int, int, int]] = []
+    agent_sel_counts = np.zeros(inst.num_agents, dtype=np.float64)
     history: List[float] = [warmstart_cos]
 
     default_max = 100000 if budget.deadline is not None else 48
@@ -706,10 +806,21 @@ def solve_dyna_lns(
             temp_tier_idx=temp_idx,
             rng=rng,
             budget=budget,
+            use_adjoint_q=bool(use_adjoint_q),
+            use_incremental_eval=bool(use_incremental_eval),
         )
         if tprof is not None:
             tprof[f"op{op_id}_exec_s"] += time.perf_counter() - t_op0
         op_counts[op_id] = op_counts.get(op_id, 0) + 1
+        op_dt_sum[op_id] = op_dt_sum.get(op_id, 0.0) + float(op_dt)
+        if track_diversity:
+            div_actions.append((op_id, int(cand_spec.agent_a), int(cand_spec.agent_b), str(cand_spec.kind), int(cand_spec.t_a), int(cand_spec.t_b)))
+            div_windows.append((int(cand_spec.agent_a), int(cand_spec.agent_b), int(cand_spec.t_a), int(cand_spec.t_b)))
+            if cand_spec.agent_a >= 0 and cand_spec.agent_b >= 0:
+                agent_sel_counts[cand_spec.agent_a] += 0.5
+                agent_sel_counts[cand_spec.agent_b] += 0.5
+            elif cand_spec.agent_a >= 0:
+                agent_sel_counts[cand_spec.agent_a] += 1.0
         est_op_dt[op_id] = 0.7 * est_op_dt.get(op_id, op_dt) + 0.3 * op_dt
         last_dt = op_dt
 
@@ -726,13 +837,21 @@ def solve_dyna_lns(
             )
             if outcome_code == 3:
                 if budget.try_accept(inst, cand_plan, check_feas=True, clone=False):
-                    sync_accepted_window(inst, cand_plan, dirty_win[0], dirty_win[1], ws)
+                    if use_incremental_eval:
+                        sync_accepted_window(
+                            inst, cand_plan, dirty_win[0], dirty_win[1], ws, use_adjoint_q=bool(use_adjoint_q)
+                        )
+                    else:
+                        _repopulate_cache_preserving_paths(inst, cand_plan)
+                        if not use_adjoint_q:
+                            _reset_myopic_q(inst, cand_plan)
                     budget.best = cand_plan.clone(copy_cache=True)
                     current_plan = cand_plan
                     pheromone.update(current_plan)
                     plan_ver += 1
                     stag_cnt = 0
                     op_accepts[op_id] = op_accepts.get(op_id, 0) + 1
+                    op_best_hits[op_id] = op_best_hits.get(op_id, 0) + 1
                     if cand_spec.agent_a >= 0:
                         agent_last_imp[cand_spec.agent_a] = 0
                         agent_win_ema[cand_spec.agent_a] = 0.8 * agent_win_ema[cand_spec.agent_a] + 0.2
@@ -743,7 +862,14 @@ def solve_dyna_lns(
                     outcome_code = 0
             elif outcome_code in (1, 2):
                 current_plan = cand_plan
-                sync_accepted_window(inst, current_plan, dirty_win[0], dirty_win[1], ws)
+                if use_incremental_eval:
+                    sync_accepted_window(
+                        inst, current_plan, dirty_win[0], dirty_win[1], ws, use_adjoint_q=bool(use_adjoint_q)
+                    )
+                else:
+                    _repopulate_cache_preserving_paths(inst, current_plan)
+                    if not use_adjoint_q:
+                        _reset_myopic_q(inst, current_plan)
                 plan_ver += 1
                 stag_cnt = 0 if op_id == OP_ESCAPE else (stag_cnt + 1)
                 op_accepts[op_id] = op_accepts.get(op_id, 0) + 1
@@ -771,6 +897,8 @@ def solve_dyna_lns(
 
         assert budget.best is not None
         new_best_cos = float(budget.best.cos)
+        if outcome_code == 3:
+            op_best_gain_sum[op_id] = op_best_gain_sum.get(op_id, 0.0) + max(0.0, new_best_cos - prev_best_cos)
         history.append(new_best_cos)
 
         if record_rollout:
@@ -882,10 +1010,33 @@ def solve_dyna_lns(
         "op3_mode": str(op3_mode),
         "op_counts": {OP_NAMES[k]: int(v) for k, v in op_counts.items()},
         "op_accepts": {OP_NAMES[k]: int(v) for k, v in op_accepts.items()},
+        "op_best_hits": {OP_NAMES[k]: int(v) for k, v in op_best_hits.items()},
+        "op_dt_sum": {OP_NAMES[k]: float(v) for k, v in op_dt_sum.items()},
+        "op_best_gain_sum": {OP_NAMES[k]: float(v) for k, v in op_best_gain_sum.items()},
         "feasible_best": feas_ok,
         "first_neural_best_cos": float(first_neural_best_cos) if first_neural_best_cos is not None else None,
         "rollout_chunks": completed_chunks,
     }
+    if track_diversity:
+        n_act = len(div_actions)
+        n_win = len(div_windows)
+        ag_tot = float(agent_sel_counts.sum())
+        if ag_tot > 0.0:
+            p_ag = agent_sel_counts / ag_tot
+            p_nz = p_ag[p_ag > 0.0]
+            h_bits = float(-(p_nz * np.log2(p_nz)).sum())
+            h_norm = h_bits / max(float(np.log2(max(inst.num_agents, 2))), 1e-9)
+        else:
+            h_bits = 0.0
+            h_norm = 0.0
+        metrics["diversity"] = {
+            "unique_actions": int(len(set(div_actions))),
+            "unique_action_ratio": float(len(set(div_actions)) / max(1, n_act)),
+            "repeat_window_ratio": float(1.0 - len(set(div_windows)) / max(1, n_win)),
+            "agent_selection_counts": [float(x) for x in agent_sel_counts],
+            "agent_entropy_bits": h_bits,
+            "agent_entropy_norm": h_norm,
+        }
     if tprof is not None:
         metrics["timing_breakdown"] = tprof
     return final_best, history, metrics

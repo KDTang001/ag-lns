@@ -1033,3 +1033,78 @@ def test_hybrid_smdp_rollout_telescoping_and_ppo_update() -> None:
             if p.grad is not None
         )
         assert g_norm > 0.0
+
+
+def test_factorized_alns_2x2_crn_and_diversity() -> None:
+    """Verify 2x2 factorized_alns (UU/AU/UA/AA) disables Op3, uses CRN, matches true COS, and logs diversity."""
+    from dyna_search.env.adjoint import evaluate_cos
+    from dyna_search.solvers.dyna_lns import solve_dyna_lns
+    from dyna_search.solvers.feasibility import check_plan_feasibility
+
+    inst = generate_ma_ospv_instance(
+        grid_h=12, grid_w=12, horizon=16, num_agents=3, heterogeneous=True,
+        effort_budget=3, max_turn_deg=60.0, seed=1031,
+    )
+    draws = np.random.default_rng(777).random((16, 3))
+    warms = []
+    for op_s, tgt_s in (("uniform", "uniform"), ("adaptive", "uniform"), ("uniform", "adaptive"), ("adaptive", "adaptive")):
+        p, h, m = solve_dyna_lns(
+            inst, mode="factorized_alns", op_sel=op_s, tgt_sel=tgt_s, temp_sel="uniform",
+            op3_mode="disable", crn_draws=draws, max_macro_steps=16,
+            track_diversity=True, seed=55,
+        )
+        assert check_plan_feasibility(inst, p, check_efforts=True).feasible
+        assert m["op_counts"]["Escape"] == 0
+        assert abs(evaluate_cos(inst, p.paths, p.efforts) - float(p.cos)) < 1e-10
+        assert "diversity" in m
+        assert 0.0 <= m["diversity"]["repeat_window_ratio"] <= 1.0
+        assert m["diversity"]["unique_actions"] >= 1
+        assert abs(sum(m["op_best_hits"].values()) - m["op_accepts"]["Local-FBA"] - m["op_accepts"]["Single-DP"] - m["op_accepts"]["Coupled-Pair"]) <= m["macro_steps"]
+        warms.append(float(h[0]))
+    assert max(warms) - min(warms) < 1e-12
+
+
+def test_wo_adjoint_guidance_keeps_true_cos_scoring() -> None:
+    """Verify use_adjoint_q=False keeps exact true COS scoring (no corrupted q=1 COS)."""
+    from dyna_search.env.adjoint import evaluate_cos
+    from dyna_search.solvers.dyna_lns import solve_dyna_lns
+    from dyna_search.solvers.feasibility import check_plan_feasibility
+
+    for disc in (1.0, 0.96):
+        inst = generate_ma_ospv_instance(
+            grid_h=10, grid_w=10, horizon=14, num_agents=2, heterogeneous=True,
+            effort_budget=2, discount=disc, seed=1032,
+        )
+        p, h, m = solve_dyna_lns(
+            inst, mode="factorized_alns", op_sel="uniform", tgt_sel="uniform", temp_sel="uniform",
+            op3_mode="disable", use_adjoint_q=False, max_macro_steps=12, seed=19,
+        )
+        assert check_plan_feasibility(inst, p, check_efforts=True).feasible
+        true_c = evaluate_cos(inst, p.paths, p.efforts)
+        assert abs(true_c - float(p.cos)) < 1e-10
+        assert all(h[i] <= h[i + 1] + 1e-12 for i in range(len(h) - 1))
+
+
+def test_incremental_vs_full_eval_exact_equivalence() -> None:
+    """Verify use_incremental_eval=True and False yield bit-close identical trajectories & COS."""
+    from dyna_search.env.adjoint import evaluate_cos
+    from dyna_search.solvers.dyna_lns import solve_dyna_lns
+
+    for disc in (1.0, 0.96):
+        inst = generate_ma_ospv_instance(
+            grid_h=12, grid_w=12, horizon=18, num_agents=3, heterogeneous=True,
+            effort_budget=3, discount=disc, max_turn_deg=60.0, seed=1033,
+        )
+        p_inc, h_inc, m_inc = solve_dyna_lns(
+            inst, mode="factorized_alns", op_sel="uniform", tgt_sel="uniform", temp_sel="uniform",
+            op3_mode="disable", use_incremental_eval=True, max_macro_steps=18, seed=42,
+        )
+        p_full, h_full, m_full = solve_dyna_lns(
+            inst, mode="factorized_alns", op_sel="uniform", tgt_sel="uniform", temp_sel="uniform",
+            op3_mode="disable", use_incremental_eval=False, max_macro_steps=18, seed=42,
+        )
+        assert abs(float(p_inc.cos) - float(p_full.cos)) < 1e-11
+        assert abs(evaluate_cos(inst, p_inc.paths, p_inc.efforts) - float(p_inc.cos)) < 1e-11
+        assert np.array_equal(p_inc.paths, p_full.paths)
+        assert m_inc["op_counts"] == m_full["op_counts"]
+        assert max(abs(a - b) for a, b in zip(h_inc, h_full)) < 1e-11
