@@ -31,8 +31,8 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from dyna_search.env.generators import generate_ma_ospv_instance
-from dyna_search.models.dynamic_gnn import DynamicSearchGNN
-from dyna_search.solvers.absrr import solve_dyna_search
+from dyna_search.models.gnn import DynamicSearchGNN
+from dyna_search.solvers.dyna_solver import solve_dyna_search
 from dyna_search.solvers.baselines import solve_fab_dp
 from dyna_search.solvers.dyna_lns import solve_dyna_lns
 from dyna_search.solvers.feasibility import check_plan_feasibility
