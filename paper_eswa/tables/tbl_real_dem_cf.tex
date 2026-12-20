@@ -1,13 +1,13 @@
-\begin{table}[htbp]
+\begin{table}[pos=htbp]
 \centering
-\caption{Same-batch Real-DEM terrain occlusion counterfactual (\texttt{DEM-Aware} vs.\ \texttt{Flat-Blind}). Primary inference uses $n=5$ crops per tile (exact two-sided Wilcoxon floor $p=0.0625$); supplementary $n=15$ instance-level $p$-values are shown after the slash.}
+\caption{Comparison of terrain-aware versus flat-terrain (zeroed elevation) planning evaluated under the terrain-aware 2.5D sensor model. This comparison measures the combined effect of elevation-dependent visibility, conical FoV, slant range, and grazing-angle attenuation; \emph{Unavail.\ Eff.} reports the fraction of flat-terrain effort assigned to links unavailable under the terrain-aware sensor model. Primary inference uses $n=5$ crops per tile (exact two-sided Wilcoxon floor $p=0.0625$); supplementary $n=15$ instance-level $p$-values follow the slash.}
 \label{tab:real_dem_cf}
-\scriptsize
-\setlength{\tabcolsep}{3pt}
+\footnotesize
+\setlength{\tabcolsep}{3.2pt}
 \resizebox{\linewidth}{!}{%
 \begin{tabular}{ll cccc cc}
 \toprule
-Suite & Method & DEM COS & Blind Raw & Blind Reopt & Waste (\%) & Gain vs.\ Raw (bp; $p_c / p_i$) & Gain vs.\ Reopt (bp; $p_c / p_i$) \\
+Suite & Method & Terrain COS & Flat Raw & Flat Reopt & Unavail.\ Eff.\ (\%) & Gain vs.\ Raw (bp; $p_c / p_i$) & Gain vs.\ Reopt (bp; $p_c / p_i$) \\
 \midrule
 Real-A\_2s & Frozen UU & 0.65812 & 0.62458 & 0.64830 & 20.4\% & $+335.5$ (0.0625/0.00201) & $+98.2$ (0.312/0.073) \\
 Real-A\_2s & FAB-DP & 0.65813 & 0.62716 & 0.64763 & 21.1\% & $+309.7$ (0.0625/0.00262) & $+105.1$ (0.438/0.0413) \\

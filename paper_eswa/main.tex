@@ -1,6 +1,6 @@
-\documentclass[preprint,11pt,authoryear]{elsarticle}
+\documentclass[a4paper,fleqn]{cas-sc}
 
-\usepackage[margin=0.78in]{geometry}
+\usepackage[authoryear]{natbib}
 \usepackage{amsmath,amssymb,amsthm,bm,mathtools}
 \usepackage{booktabs,multirow,array,threeparttable}
 \usepackage{graphicx}
@@ -10,17 +10,22 @@
 \usepackage{microtype}
 \usepackage{xcolor}
 \usepackage{url}
-\usepackage[hidelinks]{hyperref}
+\usepackage{placeins}
+\usepackage{hyperref}
 
-\journal{Expert Systems with Applications}
+\hypersetup{
+  hidelinks,
+  pdftitle={Adjoint-Guided Incremental Large Neighborhood Search for Multi-Agent Moving-Target Search Over Occluded 2.5D Terrain},
+  pdfauthor={First Author}
+}
 
 % Theorem environments
 \newtheorem{theorem}{Theorem}
 \newtheorem{lemma}{Lemma}
 \newtheorem{corollary}{Corollary}
 \newtheorem{proposition}{Proposition}
-\theoremstyle{remark}
-\newtheorem{remark}{Remark}
+\newdefinition{remark}{Remark}
+\newproof{pf}{Proof}
 
 % Clean macros
 \newcommand{\bp}{\,\mathrm{bp}}
@@ -31,30 +36,50 @@
 \newcommand{\one}{\mathbf{1}}
 \newcommand{\had}{\odot}
 \newcommand{\ind}{\mathbb{I}}
-\newcommand{\UU}{\texttt{UU}}
+\newcommand{\UU}{\textup{UU}}
+
+% Float & break tuning to avoid orphan floats and overfull lines
+\def\floatpagepagefraction{1}
+\def\textpagefraction{.001}
+\emergencystretch=1.5em
 
 \begin{document}
+\let\WriteBookmarks\relax
+\let\printorcid\relax
 
-\begin{frontmatter}
+\shorttitle{Adjoint-Guided Incremental LNS for Moving-Target Search}
+\shortauthors{First Author et~al.}
 
-\title{Adjoint-Guided Incremental Large Neighborhood Search for Multi-Agent Moving-Target Search Over Occluded 2.5D Terrain}
+\title[mode = title]{Adjoint-Guided Incremental Large Neighborhood Search for Multi-Agent Moving-Target Search Over Occluded 2.5D Terrain}
 
-\author[inst1]{First Author\corref{cor1}}
+\author[1]{First Author}
+\cormark[1]
 \ead{author@example.edu}
-\cortext[cor1]{Corresponding author. Replace placeholder author metadata prior to formal submission.}
-\affiliation[inst1]{organization={Department of Systems and Control Engineering (Placeholder)},
-            city={City},
-            country={Country}}
+\credit{[Placeholder: assign CRediT roles per author prior to submission, e.g., Conceptualization, Methodology, Software, Validation, Writing -- original draft, Writing -- review \& editing]}
+
+\affiliation[1]{organization={Department of Systems and Control Engineering [Placeholder]},
+                city={City},
+                country={Country}}
+
+\cortext[1]{Corresponding author. Replace all placeholder author metadata, affiliation, and email prior to formal submission; check anonymization requirements if double-anonymized peer review applies.}
 
 \begin{abstract}
-Cooperative unmanned aerial vehicle (UAV) search for moving targets over complex terrain requires jointly optimizing kinematically feasible trajectories, scan-effort allocation, and line-of-sight (LoS) visibility under finite wall-clock budgets. Unlike static routing problems, Markov target drift globally couples decisions across the planning horizon, breaking locality assumptions used in scope-restricted heuristics while causing full-horizon objective re-evaluations to bottleneck anytime improvement. Building upon classical forward--backward search theory, we develop an exact sparse adjoint framework and a decoupled, turn-constrained multi-neighborhood optimization engine (\texttt{DyNA-LNS}) for heterogeneous multi-agent dynamic target search over occluded 2.5D digital elevation models (DEMs). Specifically, we derive: (i) an $O(TN d_M)$ sparse forward--backward adjoint recursion supporting both undiscounted and time-discounted cumulative probability of success (COS), yielding exact $O(|V_k|)$ single-step global sensitivity and exact single-step effort allocation (discrete marginal greedy and closed-form KKT water-filling); (ii) exact incremental window evaluation and backward adjoint retreat that achieve $5.64\times$--$11.77\times$ pure evaluation speedup with machine-precision parity ($|\Delta J| < 3\times 10^{-15}$); (iii) strict bounded-turn edge-state horizon pruning with dead-end-free rollback; and (iv) a tight Big-$M$ mixed-integer linear program (MILP) whose optimal objective value matches the exact nonlinear objective. Across a single-batch equal-wall-clock benchmark covering 12 synthetic and real Mapzen DEM suites (15 methods, $R=3$ solve seeds, 4 neural training seeds, primary crop-level $n=5$ inference on Real-DEM), our zero-hyperparameter canonical solver (\UU) achieves $100.0\%$ trajectory/effort feasibility, verified $0.00\%$ (\texttt{Table~1A}) and $0.09\%$ (\texttt{Table~1B}) gaps against $15/15$ certified exact MILP optima, $6/6$ synthetic Holm-significant wins against each of four external baselines (\texttt{CMV}, \texttt{DACS}, \texttt{NGASP}, and \texttt{FAB-Pointwise}), and mean leads over \texttt{Classical FAB-DP} on $10/12$ suites ($3/6$ synthetic Holm-significant; $0/6$ Real-DEM crop-level due to the exact two-sided Wilcoxon floor $p=0.0625$). In controlled $2\times 2$ factorized ablations and stagnation-triggered Hybrid-PPO experiments, neither adaptive operator/target bandits nor neural (MLP/GNN-PPO) outer controllers outperform uniform selection over the exact mathematical operators ($0/12$ Holm wins). We also honestly characterize limitations on $100{\times}100$ ($K=8$) grids against heavy-warmstart DP solvers, scene-dependent dual-agent coupling (\texttt{Op2}, $0/5$ Holm-significant), single-tile DEM statistical power, and non-preemptive tail runtimes.
+When a moving target escapes detection, an early change to a search plan alters the probability of finding it at subsequent steps. This dependence makes repeated evaluation of local route changes expensive. We develop DyNA-LNS, a large neighborhood search method that jointly plans routes and allocates sensing effort for heterogeneous unmanned aerial vehicles subject to heading constraints and terrain-dependent visibility. Forward target beliefs and backward adjoints summarize the parts of a plan outside a modified time window. These summaries allow the planner to evaluate the global effect of a local change by recomputing only the window. Across four grid sizes, isolated window evaluation was $5.64$ to $11.77$ times faster than full recomputation, with a maximum absolute discrepancy below $3\times10^{-15}$. Under matched time budgets, DyNA-LNS with uniform neighborhood selection achieved higher mean detection probability than a forward--backward dynamic programming baseline in 10 of 12 settings. The improvement was significant after Holm correction in three of six synthetic settings; the baseline performed better on the $100\times100$ grid. On three real elevation maps, each represented by five patches, mean gains were positive but did not reach significance in crop-level tests. Compared with flat-terrain planning, 20.1--21.7\% of canyon effort targeted links unavailable under the terrain-aware sensor model. Adaptive and learned neighborhood selectors showed no statistically significant improvement over uniform selection.
 \end{abstract}
 
-\begin{keyword}
-Moving-target search \sep Adjoint sensitivity \sep Large neighborhood search \sep Effort allocation \sep Digital elevation model \sep Multi-UAV path planning \sep Kinematic constraints
-\end{keyword}
+\begin{highlights}
+\item Sparse forward-backward adjoint yields exact single-step sensitivity in O(|Vk|).
+\item Window evaluation runs 5.64x--11.77x faster with error below 3e-15 vs full eval.
+\item Strict turn pruning gives 100\% feasible paths across all 12 benchmark suites.
+\item Verified 15/15 no-turn 5x5 MILP optima confirm 0.00\% and 0.09\% mean gaps.
+\item Adaptive and PPO/GNN selectors do not beat uniform selection under equal time.
+\end{highlights}
 
-\end{frontmatter}
+\begin{keywords}
+Moving-target search \sep Adjoint sensitivity \sep Large neighborhood search \sep Effort allocation \sep Digital elevation model \sep Multi-UAV path planning \sep Kinematic constraints
+\end{keywords}
+
+\maketitle
 
 \input{sections/01_introduction}
 \input{sections/02_related_work}
@@ -64,16 +89,26 @@ Moving-target search \sep Adjoint sensitivity \sep Large neighborhood search \se
 \input{sections/06_results}
 \input{sections/07_discussion_conclusion}
 
-\section*{Data and Code Availability}
-All source code, frozen experiment outputs (Stage~1--3 JSON/NPZ logs, verified $15/15$ MILP bounds, unified CSV tables, and publication figure scripts), and automated unit tests (65 passing tests) are maintained on branch \texttt{feat/neural-lns-controller} of the project repository. Mapzen Terrain Tiles (Skadi 1-arc-second HGT) provenance, tile URLs, and SHA-256 digests are recorded in \texttt{dyna\_search/data/real\_dem\_manifest.json}; all target priors, drift fields, sensing weights, and UAV kinematics are simulated.
-
-\section*{Declaration of Competing Interest}
-The authors declare that they have no known competing financial interests or personal relationships that could have appeared to influence the work reported in this paper.
-
+\FloatBarrier
 \appendix
 \input{sections/appendix}
 
-\bibliographystyle{elsarticle-harv}
+\FloatBarrier
+\section*{Funding}
+[Placeholder: authors to disclose all funding sources and grant numbers prior to submission, or confirm that no specific grant was received.]
+
+\section*{Declaration of competing interest}
+[Placeholder: authors to complete the competing-interest declaration prior to submission. Do not pre-declare the absence of conflicts before author confirmation.]
+
+\section*{Data and code availability}
+Source code, frozen Stage~1--3 evaluation outputs (JSON/NPZ logs, verified $15/15$ exact MILP bounds, unified CSV tables, and publication figure/table scripts), and automated unit tests (65 passing tests) are maintained on branch \path{feat/neural-lns-controller} of the project repository [authors to insert public archive DOI or anonymized link if double-anonymized review is required]. Mapzen Terrain Tiles (Skadi 1-arc-second HGT) provenance, URLs, and SHA-256 digests are recorded in \path{dyna_search/data/real_dem_manifest.json}; all target priors, drift fields, sensing weights, and UAV kinematics are simulated.
+
+\printcredits
+
+\section*{Declaration of generative AI and AI-assisted technologies in the writing process}
+During the preparation of this manuscript, the authors used generative AI and AI-assisted coding/writing tools [authors to specify exact tool name(s), version(s), and model(s) prior to submission] to assist with manuscript drafting, language editing, LaTeX formatting, and code/consistency auditing. [Placeholder: authors must review, verify, and edit all AI-assisted text, mathematical derivations, citations, tables, and code outputs, and confirm full responsibility for the final published work prior to submission.]
+
+\bibliographystyle{cas-model2-names}
 \bibliography{references}
 
 \end{document}

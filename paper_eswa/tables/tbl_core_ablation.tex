@@ -1,27 +1,27 @@
-\begin{table}[htbp]
+\begin{table}[pos=htbp]
 \centering
-\caption{Stage-2 core component ablation under frozen zero-hyperparameter \texttt{UU} ($R=3$, \texttt{OMP\_NUM\_THREADS=1}, 100.0\% feasible). Synthetic suites are evaluated at instance level ($n\in\{20,20,12\}$); Real-DEM suites are reported primarily at crop level ($n=5$, exact two-sided Wilcoxon floor $p=0.0625$). Supplementary instance-level Real-DEM counts ($n=15$, correlated within one tile) are shown separately in parentheses in the final column.}
+\caption{Stage-2 core component ablation under frozen uniform-selection DyNA-LNS (\UU{}, $R=3$, single-threaded CPU, $100.0\%$ feasible). Entries report $\Delta\COS$ in basis points (Holm-$p$ for synthetic suites; unadjusted exact two-sided Wilcoxon $p_r$ for primary Real-DEM $n=5$ crops, exact floor $p=0.0625$). Detailed 82-instance W/T/L counts and supplementary $n=15$ Real-DEM checks appear in Appendix~\ref{app:core_supp}.}
 \label{tab:core_ablation}
-\scriptsize
-\setlength{\tabcolsep}{2.8pt}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
 \resizebox{\linewidth}{!}{%
 \begin{tabular}{l ccc cc c}
 \toprule
-Variant vs.\ Full \texttt{UU} & \texttt{Vortex25} ($n{=}20$) & \texttt{DEM25} ($n{=}20$) & \texttt{Smooth64} ($n{=}12$) & \texttt{Real-A} ($n{=}5$ crops) & \texttt{Real-C} ($n{=}5$ crops) & Holm $<0.05$ (synth; Real crop [supp.\ inst]) \\
+Variant vs.\ Full \UU{} & Vortex25 ($n{=}20$) & DEM25 ($n{=}20$) & Smooth64 ($n{=}12$) & Real-A ($n{=}5$) & Real-C ($n{=}5$) & Synth.\ Sig. \\
 \midrule
-Full \texttt{UU} (Mean COS) & 0.64060 & 0.69024 & 0.51603 & 0.66577 & 0.59024 & --- \\
+Full \UU{} (Mean COS) & 0.64060 & 0.69024 & 0.51603 & 0.66577 & 0.59024 & --- \\
 \midrule
-w/o Op0 & $-55.2$ (0.00131) & $-5.1$ (0.99) & $-2.1$ (1.00) & $-94.9$ (0/0/5, $p_r=0.0625$) & $-25.9$ (0/0/5, $p_r=0.0625$) & 1/3; 0/2 [2/2], W/T/L=20/0/62 \\
-w/o Op1 & $-10.4$ (0.777) & $-1.1$ (0.99) & $-7.4$ (1.00) & $-5.6$ (2/0/3, $p_r=0.625$) & $-21.3$ (2/0/3, $p_r=0.312$) & 0/3; 0/2 [0/2], W/T/L=38/0/44 \\
-w/o Op2$^{\dagger}$ & $-52.4$ (0.0515) & $-30.8$ (0.194) & $+4.9$ (1.00) & $-23.1$ (1/0/4, $p_r=0.125$) & $-1.0$ (3/0/2, $p_r=1.00$) & 0/3; 0/2 [0/2], W/T/L=35/0/47 \\
-with Op3 & $-11.5$ (0.777) & $+0.2$ (0.99) & $-22.4$ (1.00) & $-53.3$ (0/0/5, $p_r=0.0625$) & $-13.6$ (3/0/2, $p_r=0.812$) & 0/3; 0/2 [1/2], W/T/L=25/0/57 \\
-Single-DP Only & $-162.8$ (2.29e-05) & $-44.6$ (0.00193) & $-35.8$ (0.205) & $-128.0$ (0/0/5, $p_r=0.0625$) & $-30.4$ (1/0/4, $p_r=0.312$) & 2/3; 0/2 [1/2], W/T/L=13/0/69 \\
-w/o Adjoint Guidance & $-547.3$ (1.53e-05) & $-103.2$ (1.53e-04) & $-270.5$ (0.00391) & $-359.3$ (0/0/5, $p_r=0.0625$) & $-272.6$ (0/0/5, $p_r=0.0625$) & 3/3; 0/2 [2/2], W/T/L=1/0/81 \\
-w/o Incremental Eval & $-11.2$ (1.53e-05) & $-5.0$ (9.23e-04) & $-12.8$ (0.00391) & $-11.7$ (0/0/5, $p_r=0.0625$) & $-7.1$ (0/0/5, $p_r=0.0625$) & 3/3; 0/2 [2/2], W/T/L=0/1/81 \\
-Classical FAB-DP & $-65.2$ (0.0194) & $-37.4$ (0.00508) & $+2.6$ (1.00) & $-92.8$ (1/0/4, $p_r=0.125$) & $-46.4$ (0/0/5, $p_r=0.0625$) & 2/3; 0/2 [2/2], W/T/L=17/0/65 \\
+w/o Op0 & $-55.2$ (0.00131) & $-5.1$ (0.99) & $-2.1$ (1.00) & $-94.9$ (0.0625) & $-25.9$ (0.0625) & 1/3 \\
+w/o Op1 & $-10.4$ (0.777) & $-1.1$ (0.99) & $-7.4$ (1.00) & $-5.6$ (0.625) & $-21.3$ (0.312) & 0/3 \\
+w/o Op2$^{\dagger}$ & $-52.4$ (0.0515) & $-30.8$ (0.194) & $+4.9$ (1.00) & $-23.1$ (0.125) & $-1.0$ (1.00) & 0/3 \\
+with Op3 & $-11.5$ (0.777) & $+0.2$ (0.99) & $-22.4$ (1.00) & $-53.3$ (0.0625) & $-13.6$ (0.812) & 0/3 \\
+Single-DP Only & $-162.8$ (2.29e-05) & $-44.6$ (0.00193) & $-35.8$ (0.205) & $-128.0$ (0.0625) & $-30.4$ (0.312) & 2/3 \\
+w/o Adjoint Guidance & $-547.3$ (1.53e-05) & $-103.2$ (1.53e-04) & $-270.5$ (0.00391) & $-359.3$ (0.0625) & $-272.6$ (0.0625) & 3/3 \\
+w/o Incremental Eval & $-11.2$ (1.53e-05) & $-5.0$ (9.23e-04) & $-12.8$ (0.00391) & $-11.7$ (0.0625) & $-7.1$ (0.0625) & 3/3 \\
+Classical FAB-DP & $-65.2$ (0.0194) & $-37.4$ (0.00508) & $+2.6$ (1.00) & $-92.8$ (0.125) & $-46.4$ (0.0625) & 2/3 \\
 \bottomrule
 \end{tabular}
 }
-\vspace{2pt}
-\begin{minipage}{0.98\linewidth}\scriptsize $^{\dagger}$\texttt{w/o Op2} achieves 0/3 synthetic and 0/2 Real-DEM crop-level (0/2 supp.\ instance-level; \texttt{Vortex25} Holm $p=0.0515$, \texttt{DEM25} $0.194$) Holm-significant results. $p_r$ denotes unadjusted exact two-sided Wilcoxon $p$ for $n=5$ crops; Holm-adjusted Real-DEM crop $p\ge 0.5$ across all variants. Full synthetic + Real-DEM instance-level W/T/L sums over 82 pairs confirm \texttt{w/o Adjoint Guidance} = 1/0/81 (synth 1/0/51) and \texttt{w/o Incremental Eval} = 0/1/81 (synth 0/1/51).\end{minipage}
+\vspace{3pt}
+\begin{minipage}{0.98\linewidth}\footnotesize $^{\dagger}$\texttt{w/o Op2} achieves $0/3$ synthetic and $0/2$ Real-DEM crop-level ($0/2$ supplementary instance-level) Holm-significant results (\texttt{Vortex25} Holm $p=0.0515$, \texttt{DEM25} $0.194$). On primary Real-DEM crops ($n=5$), Holm-adjusted $p\ge 0.5$ for all variants due to the exact Wilcoxon floor ($0.0625$). Cumulative 5-suite instance-level W/T/L (82 pairs, Appendix~\ref{app:core_supp}): \texttt{w/o Adjoint Guidance} $=1/0/81$, \texttt{w/o Incremental Eval} $=0/1/81$, \texttt{Single-DP Only} $=13/0/69$, \texttt{FAB-DP} $=17/0/65$, \texttt{w/o Op0} $=20/0/62$, \texttt{with Op3} $=25/0/57$, \texttt{w/o Op2} $=35/0/47$, \texttt{w/o Op1} $=38/0/44$.\end{minipage}
 \end{table}

@@ -1,6 +1,13 @@
 \section{Turn-Constrained Adjoint-Guided Multi-Neighborhood Search}
 \label{sec:algorithm}
 
+\begin{figure}[pos=htbp]
+  \centering
+  \includegraphics[width=0.98\linewidth]{figures/fig0_framework_schematic.pdf}
+  \caption{Overall DyNA-LNS architecture. Precomputed sparse 2.5D visibility tables and finite-horizon turn-survival sets feed a $15\%$-budget adjoint-DP warmstart and an anytime destroy-and-rebuild loop powered by exact incremental window evaluation and backward adjoint retreat. In-loop acceptance checks trajectory turns (when $\theta_{\max}$ is active) followed by a post-check deadline comparison; full trajectory-and-effort auditing runs independently after termination.}
+  \label{fig:framework}
+\end{figure}
+
 \subsection{Strict Bounded-Turn Horizon Pruning and Dead-End-Free Rollback}
 When a heading-turn limit $\theta_{\max}$ is active, consecutive transitions $u \to v \to w$ must satisfy non-stalling ($v \ne u$, $w \ne v$) and $\frac{(v-u)\cdot(w-v)}{\|v-u\|\,\|w-v\|} \ge \cos(\theta_{\max}) - 10^{-6}$. Rather than relaxing $\theta_{\max}$ when an agent enters a corner or dead-end, we enforce feasibility strictly over the finite-horizon edge-state graph.
 
@@ -9,27 +16,27 @@ When a heading-turn limit $\theta_{\max}$ is active, consecutive transitions $u 
 Let $\mathcal{G}_{\mathrm{turn},k}$ be the directed graph whose nodes are non-stalling accessible edges $e=(u \to v) \in E_{A,k}$ and whose arcs connect $(u \to v) \to (v \to w)$ whenever the turn is feasible. Define $d_{\max}(e) \in \Z_{\ge 0} \cup \{\infty\}$ as the length of the longest directed walk in $\mathcal{G}_{\mathrm{turn},k}$ starting at $e$ (with $\infty$ if $e$ can reach a directed cycle). Then transitioning along $e=(p_{t-1}\to p_t)$ at step $t$ admits a feasible continuation to $T-1$ if and only if $d_{\max}(e) \ge (T-1)-t$ (and, when a terminal depot $d_k$ is imposed, $(p_{t-1},p_t)$ lies in the backward turn-reachable layer $\mathcal{R}_{\mathrm{dep},k}[(T-1)-t]$ seeded from $\{(u,d_k)\}$).
 \end{proposition}
 \begin{proof}
-Under the second-order heading constraint, feasible continuations from step $t$ depend solely on the directed edge state $(p_{t-1}, p_t)$ and the remaining step count $r = (T-1)-t$. Hence a feasible path of $r$ additional edges exists if and only if $\mathcal{G}_{\mathrm{turn},k}$ contains a walk of length $r$ starting from $e$, which holds iff the longest walk length satisfies $d_{\max}(e) \ge r$. For fixed depot $d_k$, reverse breadth-first layering over $\mathcal{G}_{\mathrm{turn},k}$ from $\{(u,d_k)\}$ enumerates exactly those edge states capable of reaching $d_k$ in $r$ feasible steps.
+Under the second-order heading constraint, feasible continuations from step $t$ depend solely on the directed edge state $(p_{t-1}, p_t)$ and remaining step count $r = (T-1)-t$. Hence a feasible path of $r$ additional edges exists if and only if $\mathcal{G}_{\mathrm{turn},k}$ contains a walk of length $r$ starting from $e$, which holds iff $d_{\max}(e) \ge r$. For fixed depot $d_k$, reverse breadth-first layering over $\mathcal{G}_{\mathrm{turn},k}$ from $\{(u,d_k)\}$ enumerates exactly those edge states capable of reaching $d_k$ in $r$ feasible steps.
 \end{proof}
 
-Similarly, for local bridge perturbation over $[t_a, t_b]$ anchored at $(p_{t_b}, p_{t_b+1})$, we build exact bounded backward turn-reachability layers $\mathcal{R}_{\mathrm{br}}[r]$ using the same edge-state graph so every sampled transition can legally rejoin the anchor without relaxing $\theta_{\max}$. If any heuristic branch hits an empty mask (or if a full forward prefix fails), a depth-first rollback unwinds step-by-step rejecting dead branches. An independent post-hoc feasibility checker validates cell bounds, obstacle avoidance, transition adjacency, heading turns, and effort budgets before accepting any candidate.
+Similarly, for local bridge perturbation over $[t_a, t_b]$ anchored at $(p_{t_b}, p_{t_b+1})$, exact bounded backward turn-reachability layers $\mathcal{R}_{\mathrm{br}}[r]$ ensure every sampled transition can legally rejoin the anchor without relaxing $\theta_{\max}$. If any rollout branch hits an empty mask, depth-first rollback unwinds step by step. During the anytime search loop, candidate acceptance checks trajectory feasibility (cell bounds, obstacles, adjacency, and heading turns) whenever $\theta_{\max}$ is active, prior to reading the acceptance timestamp; an independent full trajectory-and-effort feasibility audit runs post-solve on every returned plan (Section~\ref{sec:setup}).
 
 \subsection{Decoupled Multi-Neighborhood Operator Library}
-To decouple mathematical optimization from outer selection, we define a scale-invariant candidate-window set $\mathcal{C}$ for incumbent plan $\mathbf{x}_{\mathrm{cur}}$ using conflict scores (residual-potential-weighted inter-agent FoV overlap) and local accessible residual gaps computed from $\phi_{\mathrm{res}} = b \had S \had q$. Windows fall into six tiers independent of $N$ and $K$: single-agent hotspot (length $L_w=12$), single-agent tail, single-agent full horizon, coupled-pair window, coupled-pair full horizon (top 3 conflicting pairs), and global fleet escape. All operators work on cloned buffers without mutating the incumbent and enforce $\mathcal{E}_k$ via Corollary~\ref{cor:effort}:
+To separate mathematical subproblem optimization from outer selection, we build a scale-invariant candidate-window set $\mathcal{C}$ for incumbent $\mathbf{x}_{\mathrm{cur}}$ using residual-weighted inter-agent FoV conflict scores and accessible residual gaps computed from $\phi_{\mathrm{res}} = b \had S \had q$. Windows span six tiers independent of $N$ and $K$: single-agent hotspot ($L_w=12$), single-agent tail, single-agent full horizon, coupled-pair window, coupled-pair full horizon (top three conflicting pairs), and global fleet escape. All operators operate on cloned buffers and allocate effort exactly via Corollary~\ref{cor:effort}:
 \begin{itemize}
-  \item \textbf{\texttt{Op0} (\texttt{Local-FBA})}: Strips agent $k$'s contribution inside $(t_a, t_b]$ (or tail), retreats $q$ backward from $t_b$ via Theorem~\ref{thm:inc_window}(2), samples a bounded-turn bridge/tail trajectory weighted by time-stratified sparse pheromones $\tau$ (compact $O(G|E_A|)$ table with $G=4$ epochs) and FoV adjoint lookahead, runs $S_{\max}=2$ sweeps of \texttt{FBA-BSRR} (Algorithm~\ref{alg:fba}), and scores exact global $\COS$ incrementally (Algorithm~\ref{alg:inc}). Runs 2--3 trials (depending on temperature tier $\tau_{\mathrm{tier}}\in\{0.25, 0.60, 1.25\}$) with $\pm 2$-step window jitter on hotspots.
-  \item \textbf{\texttt{Op1} (\texttt{Single-DP})}: Executes a full-horizon single-agent turn-feasible dynamic program over directed edge states maximizing adjoint-weighted step rewards (adding scaled pheromone/Gaussian diversity bias when $\tau_{\mathrm{tier}}\ge 1$), followed by 1--2 \texttt{FBA-BSRR} polish sweeps.
-  \item \textbf{\texttt{Op2} (\texttt{Coupled-Pair}, optional scene-dependent extension)}: Simultaneously strips \emph{both} agents $(k_1,k_2)$ and explicitly zeroes \emph{both} effort tensors before rebuilding (preventing double-subtraction bugs inside single-agent DP passes), randomizes rebuild order $(k_1{\to}k_2)$ vs.\ $(k_2{\to}k_1)$ with probability $0.5$, rebuilds sequentially via coupled DP (\texttt{pair\_full}) or bridge rollout (\texttt{pair\_window}), and polishes jointly with \texttt{FBA-BSRR}. As shown in Section~\ref{sec:results}, \texttt{Op2} does \emph{not} achieve standalone Holm significance across our five ablation suites and is positioned strictly as a scene-dependent extension.
-  \item \textbf{\texttt{Op3} (\texttt{Escape}, disabled in canonical solver)}: Pheromone diversification with joint soft rollout and alternating DP. Stage-2 ablations show \texttt{Op3} degrades short wall-clock budgets, so it is masked out (\texttt{op3\_mode=disable}) in the frozen solver.
+  \item \textbf{\texttt{Op0} (Local-FBA)}: Strips agent $k$'s contribution on $(t_a, t_b]$ (or tail), retreats $q$ backward from $t_b$ via Theorem~\ref{thm:inc_window}(2), samples a turn-feasible bridge or tail weighted by time-stratified sparse pheromones $\tau$ ($G=4$ epochs, $O(G|E_A|)$ memory) and FoV adjoint lookahead, runs $S_{\max}=2$ sweeps of \texttt{FBA-BSRR} (Algorithm~\ref{alg:fba}), and scores exact global $\COS$ incrementally (Algorithm~\ref{alg:inc}). Performs 2--3 trials (by temperature tier $\tau_{\mathrm{tier}}\in\{0.25, 0.60, 1.25\}$) with $\pm 2$-step jitter on hotspots.
+  \item \textbf{\texttt{Op1} (Single-DP)}: Executes a full-horizon single-agent turn-feasible dynamic program over directed edge states maximizing adjoint-weighted step rewards (adding diversity bias when $\tau_{\mathrm{tier}}\ge 1$), followed by 1--2 \texttt{FBA-BSRR} polish sweeps.
+  \item \textbf{\texttt{Op2} (Coupled-Pair, optional extension)}: Simultaneously strips \emph{both} agents $(k_1,k_2)$ and zeroes \emph{both} effort tensors before rebuilding (preventing double subtraction inside single-agent DP passes), randomizes rebuild order $(k_1{\to}k_2)$ vs.\ $(k_2{\to}k_1)$ with probability $0.5$, rebuilds sequentially via coupled DP or bridge rollout, and polishes jointly with \texttt{FBA-BSRR}. As shown in Section~\ref{sec:results}, \texttt{Op2} fails standalone Holm significance across all five ablation suites ($0/5$) and is positioned strictly as an optional scene-dependent extension.
+  \item \textbf{\texttt{Op3} (Global Escape, disabled in canonical solver)}: Pheromone diversification with joint soft rollout and alternating DP. Disabled in the frozen canonical solver because Stage-2 ablations showed degraded mean scores on $4/5$ suites under short budgets.
 \end{itemize}
 
-\subsection{Outer Selection Policies and Implementation-Consistency Control}
-All controllers share identical 1-sweep DP warmstart (capped strictly at $15\%$ of wall-clock budget via an independent \texttt{accept\_deadline}), candidate windows $\mathcal{C}$, operators \texttt{Op0}--\texttt{Op2}, feasibility verification, and acceptance rule ($\text{cand}.\COS > \text{best}.\COS + 10^{-12}$ when $\mathrm{tol}_{\max}=0$, the zero-exploration setting selected across all Stage~1--3 evaluations). We compare:
+\subsection{Outer Selection Policies and Consistency Control}
+All LNS controllers share identical 1-sweep adjoint-DP warmstart (capped at $15\%$ of the wall-clock budget via an independent acceptance deadline with post-solve timing checks), candidate windows $\mathcal{C}$, operators \texttt{Op0}--\texttt{Op2}, in-loop trajectory checking, and strict-improvement acceptance ($\text{cand}.\COS > \text{best}.\COS + 10^{-12}$, zero-exploration setting):
 \begin{enumerate}
-  \item \textbf{\texttt{Frozen DyNA-LNS (UU)} (canonical solver)}: Uniform random choice over valid operators $\{\texttt{Op0},\texttt{Op1},\texttt{Op2}\}$, valid target windows, and temperature tiers $\{0,1,2\}$ using CRN-matched uniform quantiles (\texttt{\_cdf\_pick} on \texttt{rng.random(3)}). Zero tuning hyperparameters.
-  \item \textbf{\texttt{Random-LNS (No-Op3)} (consistency control)}: Samples identically from the exact same uniform marginal and joint distribution over $(\mathrm{op}, w, \tau_{\mathrm{tier}})$ via \texttt{rng.choice}/\texttt{rng.integers}. Because both policies are distributionally equivalent under \texttt{op3\_mode=disable}, \texttt{UU} vs.\ \texttt{Random-LNS} serves strictly as an \emph{implementation-consistency / CRN-parity control}, not a pair of distinct algorithmic innovations.
-  \item \textbf{\texttt{Heuristic-ALNS (No-Op3)} and \texttt{Adaptive-ALNS (Full)}}: Fixed stagnation-gated prior heuristic and full \citet{RopkePisinger2006ALNS} segmented roulette-wheel adaptation ($\text{seg\_len}=8$, $\rho=0.2$, scores $(10,5,1,0)$, $p_{\min}=0.03$, \texttt{Op3} enabled in \texttt{Full}).
-  \item \textbf{Stagnation-Triggered Hybrid Neural Controllers (\texttt{Hybrid-Spec-\{MLP, Static, GNN\}})}: To evaluate whether learned global control adds value without incurring GNN inference latency on every macro-step, \texttt{Adaptive-ALNS} drives routine steps and invokes a learned actor--critic policy (\texttt{MLPLNSController}, static-$H_0$ GNN, or dynamically refreshed sparse GNN) whenever stagnation reaches 2 steps (with 2-step cooldown), trained via bootstrapped Semi-MDP PPO \citep{Schulman2017PPO} with exact reward telescoping across cooldown steps. Architectural and training specifications are documented in \ref{app:hybrid_ppo}.
+  \item \textbf{Canonical \textsc{DyNA-LNS} (\UU{})}: Draws uniformly over valid operators $\{\texttt{Op0},\texttt{Op1},\texttt{Op2}\}$, valid target windows, and temperature tiers $\{0,1,2\}$ using matched uniform quantiles for common-random-number (CRN) ablations. It requires \emph{no learned or adaptive selection weights}, although the underlying solver retains fixed settings ($15\%$ warmstart cap, $L_w=12$, three temperature tiers, $S_{\max}=2$, $G=4$ pheromone epochs).
+  \item \textbf{\texttt{Random-LNS (No-Op3)} (consistency control)}: Draws from the \emph{exact same} uniform joint distribution over $(\mathrm{op}, w, \tau_{\mathrm{tier}})$ by construction of its sampling rule (differing only in PRNG draw calls). It serves solely as an implementation-consistency control, not a separate algorithm.
+  \item \textbf{\texttt{Heuristic-ALNS} and \texttt{Adaptive-ALNS (Full)}}: Fixed stagnation-gated heuristic (Op3 disabled) and full \citet{RopkePisinger2006ALNS} segmented roulette-wheel adaptation (segment length $8$, reaction $\rho=0.2$, scores $(10,5,1,0)$, minimum probability $0.03$, Op3 enabled in \texttt{Full}).
+  \item \textbf{Stagnation-Triggered Hybrid Neural Controllers (\texttt{Hybrid-Spec-\{MLP, Static, GNN\}})}: To reduce per-step GNN overhead, \texttt{Adaptive-ALNS} handles routine steps and invokes a learned actor--critic policy (no-graph MLP, static-$H_0$ GNN, or dynamically refreshed sparse GNN) after two consecutive non-improving steps with a two-step cooldown, trained via chunked Semi-MDP PPO \citep{Schulman2017PPO} (Appendix~\ref{app:hybrid_ppo}).
 \end{enumerate}
 
 \subsection{Algorithms and Asymptotic Complexity}
@@ -86,29 +93,31 @@ All controllers share identical 1-sweep DP warmstart (capped strictly at $15\%$ 
 \end{algorithm}
 
 \begin{algorithm}[htbp]
-\caption{Canonical Turn-Constrained \texttt{DyNA-LNS} (\UU)}
+\caption{Canonical Turn-Constrained \textsc{DyNA-LNS} (\UU{})}
 \label{alg:dyna_lns}
 \footnotesize
 \begin{algorithmic}[1]
 \Require Instance $\mathcal{I}$, wall budget $B$, warmstart frac.\ $0.15$, window $L_w=12$, seed
 \State $t_0 \gets \text{clock}()$; run 1-sweep Adjoint-DP warmstart with independent accept deadline $t_0 + 0.15 B$
-\State Verify feasibility; initialize incumbent $(\mathbf{x}_{\mathrm{best}}, \mathbf{x}_{\mathrm{cur}})$, $\mathrm{pref}$, pheromone $\tau$, and operator time EMAs $\widehat{\Delta t}_{\mathrm{op}}$
+\State Initialize incumbent $(\mathbf{x}_{\mathrm{best}}, \mathbf{x}_{\mathrm{cur}})$, $\mathrm{pref}$, pheromone $\tau$, and operator time EMAs $\widehat{\Delta t}_{\mathrm{op}}$
 \While{$\text{clock}() < t_0 + B$}
-  \State Build candidate windows $\mathcal{C}$ (cached by plan version); mask invalid/unaffordable ops ($\widehat{\Delta t}_{\mathrm{op}} \le \text{rem}$)
+  \State Build candidate windows $\mathcal{C}$ (cached by plan version); mask invalid or unaffordable ops ($\widehat{\Delta t}_{\mathrm{op}} \le \text{rem}$)
   \State Sample $(\mathrm{op}, w, \tau_{\mathrm{tier}})$ uniformly over valid $\{\texttt{Op0},\texttt{Op1},\texttt{Op2}\}$, targets, and $\{0,1,2\}$
-  \State Clone working state; execute \texttt{Op0} (\texttt{Local-FBA} + Alg.~\ref{alg:inc}--\ref{alg:fba}), \texttt{Op1} (\texttt{Single-DP}), or \texttt{Op2} (\texttt{Coupled-Pair})
+  \State Clone working state; execute \texttt{Op0} (Alg.~\ref{alg:inc}--\ref{alg:fba}), \texttt{Op1}, or \texttt{Op2}
   \State Update $\widehat{\Delta t}_{\mathrm{op}}$ EMA
   \If{candidate valid \textbf{and} $\text{cand}.\COS > \mathbf{x}_{\mathrm{best}}.\COS + 10^{-12}$}
-    \State Verify full trajectory/effort feasibility \emph{before} reading post-check timestamp $t_{\mathrm{chk}}$
-    \If{$t_{\mathrm{chk}} \le t_0 + B$}
+    \State \textbf{if} $\theta_{\max}$ active \textbf{then} check trajectory feasibility (bounds, obstacles, adjacency, turns)
+    \State Read post-check timestamp $t_{\mathrm{chk}} \gets \text{clock}()$
+    \If{$t_{\mathrm{chk}} \le t_0 + B$ \textbf{and} trajectory check passed}
       \State Call \Call{CommitWindow}{$\cdot$} (Alg.~\ref{alg:inc}); update $\mathbf{x}_{\mathrm{best}}, \mathbf{x}_{\mathrm{cur}}, \tau$, and anytime log
     \EndIf
   \EndIf
 \EndWhile
-\State \Return $\mathbf{x}_{\mathrm{best}}$ (strict pre-deadline snapshot $\COS_{\mathrm{budget}}$) and end-to-end return time
+\State \Return $\mathbf{x}_{\mathrm{best}}$ (pre-deadline snapshot $\COS_{\mathrm{budget}}$) and end-to-end return latency
+\Statex \textit{Post-solve (external evaluator):} run full trajectory-and-effort feasibility audit on returned plan.
 \end{algorithmic}
 \end{algorithm}
 
-Notice that post-verification timestamping in Algorithm~\ref{alg:dyna_lns} (Line~9--11) guarantees that no candidate completing feasibility validation past $t_0 + B$ can enter $\COS_{\mathrm{budget}}$, eliminating deadline-leakage bias. Non-preemptive Numba kernel calls can still finish slightly after $t_0 + B$; those end-to-end overruns are logged separately (Table~\ref{tab:overrun}). Table~\ref{tab:complexity} summarizes asymptotic time and space complexity against classical baselines.
+Reading $t_{\mathrm{chk}}$ \emph{after} the in-loop trajectory check (Algorithm~\ref{alg:dyna_lns}, Lines~9--11) prevents candidates finishing turn verification after $t_0 + B$ from entering $\COS_{\mathrm{budget}}$, while the external evaluator independently verifies both trajectories and effort budgets after return. Non-preemptive Numba kernel calls can still complete past $t_0 + B$; those return-time overruns are reported separately in Table~\ref{tab:overrun}. Table~\ref{tab:complexity} summarizes asymptotic time and space complexity.
 
 \input{tables/tbl_complexity}

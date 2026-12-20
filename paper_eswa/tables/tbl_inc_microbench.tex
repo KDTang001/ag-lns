@@ -1,13 +1,13 @@
-\begin{table}[htbp]
+\begin{table}[pos=htbp]
 \centering
-\caption{Incremental window evaluation accuracy and wall-clock speedup versus full-horizon recomputation across four problem scales (single-threaded CPU, Numba kernels warmed up).}
+\caption{Window-evaluation microbenchmark comparing Algorithm~\ref{alg:inc} against full-horizon recomputation across four problem scales (single-threaded CPU, warmed-up Numba kernels). \emph{Eval Spd.} measures isolated window scoring only ($5.64\times$--$11.77\times$); \emph{Op0 Spd.} measures complete local-repair neighborhood calls ($1.65\times$--$2.97\times$), not whole-planner speedup.}
 \label{tab:inc_bench}
 \footnotesize
 \setlength{\tabcolsep}{4pt}
 \resizebox{\linewidth}{!}{%
 \begin{tabular}{lcccc ccc ccc}
 \toprule
-Config & $N$ & $T$ & $K$ & $L_w$ & Max $|\Delta J|$ & Eval Inc (ms) & Eval Full (ms) & Eval Spd. & Op0 Inc/Full (ms) & Op0 Spd. \\
+Config & $N$ & $T$ & $K$ & $L$ & Max $|\Delta J|$ & Eval Inc (ms) & Eval Full (ms) & Eval Spd. & Op0 Inc/Full (ms) & Op0 Spd. \\
 \midrule
 25x25\_T45\_K3 & 625 & 45 & 3 & 12 & $0.00e+00$ & 0.218 & 2.565 & \textbf{11.77$\times$} & 15.07/44.80 & \textbf{2.97$\times$} \\
 40x40\_T28\_K4 & 1600 & 28 & 4 & 8 & $1.33e-15$ & 0.358 & 2.235 & \textbf{6.25$\times$} & 41.71/68.84 & \textbf{1.65$\times$} \\

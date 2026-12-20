@@ -3,10 +3,10 @@
 \begin{document}
 \section*{Highlights}
 \begin{itemize}
-  \item Sparse forward-backward adjoint gives exact single-step sensitivity in $O(|V_k|)$.
-  \item Incremental window evaluation runs $5.64\times$--$11.77\times$ faster with error below $3\times 10^{-15}$.
-  \item Strict turn pruning guarantees 100\% feasible paths across all 12 test suites.
-  \item Verified 15/15 exact MILP optima confirm 0.00\% (1A) and 0.09\% (1B) mean gaps.
-  \item Adaptive bandits and PPO/GNN controllers do not significantly outperform UU.
+  \item Sparse forward-backward adjoint yields exact single-step sensitivity in O(|Vk|).
+  \item Window evaluation runs 5.64x--11.77x faster with error below 3e-15 vs full eval.
+  \item Strict turn pruning gives 100\% feasible paths across all 12 benchmark suites.
+  \item Verified 15/15 no-turn 5x5 MILP optima confirm 0.00\% and 0.09\% mean gaps.
+  \item Adaptive and PPO/GNN selectors do not beat uniform selection under equal time.
 \end{itemize}
 \end{document}
