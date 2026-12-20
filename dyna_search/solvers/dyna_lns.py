@@ -324,6 +324,14 @@ def solve_dyna_lns(
     wall_budget_s: Optional[float] = None,
     max_macro_steps: Optional[int] = None,
     dp_warmstart_frac: float = 0.15,
+    dp_warmstart_sweeps: int = 1,
+    dp_warmstart_polish: bool = False,
+    dp_warmstart_adaptive: bool = False,
+    dp_warmstart_min_sweeps: int = 1,
+    dp_warmstart_gain_decay_ratio: float = 0.0,
+    dp_warmstart_min_rel_gain: float = 0.0,
+    dp_warmstart_min_gain_rate: float = 0.0,
+    dp_warmstart_reserve_frac: float = 0.0,
     tol_max: float = 0.0,
     alns_cfg: Optional[ALNSConfig] = None,
     window_len: int = 12,
@@ -379,14 +387,22 @@ def solve_dyna_lns(
         if wall_budget_s is not None
         else None
     )
+    dp_stats: Dict[str, Any] = {}
     best_warm = construct_dp_warmstart_plan(
         inst,
-        max_sweeps=1,
-        polish=False,
+        max_sweeps=int(dp_warmstart_sweeps),
+        polish=bool(dp_warmstart_polish),
         use_adjoint_q=bool(use_adjoint_q),
         dp_deadline=dp_dl,
         rng=rng,
         budget=budget,
+        adaptive_depth=bool(dp_warmstart_adaptive),
+        adaptive_min_sweeps=int(dp_warmstart_min_sweeps),
+        adaptive_gain_decay_ratio=float(dp_warmstart_gain_decay_ratio),
+        adaptive_min_rel_gain=float(dp_warmstart_min_rel_gain),
+        adaptive_min_gain_rate=float(dp_warmstart_min_gain_rate),
+        adaptive_reserve_frac=float(dp_warmstart_reserve_frac),
+        dp_stats=dp_stats,
     )
     warmstart_s = time.perf_counter() - t0
     warmstart_cos = float(best_warm.cos)
@@ -423,13 +439,23 @@ def solve_dyna_lns(
     alns_calls = 0
     cooldown_rem = 0
 
-    dt_per_dp = max(warmstart_s / max(inst.num_agents, 1), 0.005)
+    # Use actual measured single-agent DP pass duration from warmstart rather than
+    # warmstart_s / num_agents, so multi-sweep / polish warmstarts do not inflate
+    # DP operator time estimates and prematurely mask out Op1/Op2/Op3.
+    n_dp_done = int(dp_stats.get("dp_passes_completed", 0))
+    mean_dp_pass = float(dp_stats.get("mean_dp_pass_s", 0.0))
+    if n_dp_done > 0 and mean_dp_pass > 0.0:
+        dt_per_dp = max(mean_dp_pass, 0.005)
+    else:
+        dt_per_dp = max(warmstart_s / max(inst.num_agents, 1), 0.005)
     est_op_dt: Dict[int, float] = {
         OP_LOCAL_FBA: max(0.004, 0.4 * dt_per_dp),
         OP_SINGLE_DP: 1.35 * dt_per_dp,
         OP_COUPLED_PAIR: 2.5 * dt_per_dp,
         OP_ESCAPE: (inst.num_agents + 1.5) * dt_per_dp,
     }
+    est_op_dt_init = {OP_NAMES[k]: float(v) for k, v in est_op_dt.items()}
+    op_masked_steps: Dict[int, int] = {0: 0, 1: 0, 2: 0, 3: 0}
     op_counts: Dict[int, int] = {0: 0, 1: 0, 2: 0, 3: 0}
     op_accepts: Dict[int, int] = {0: 0, 1: 0, 2: 0, 3: 0}
     op_best_hits: Dict[int, int] = {0: 0, 1: 0, 2: 0, 3: 0}
@@ -720,13 +746,17 @@ def solve_dyna_lns(
             assert classical_pol is not None
             candidates = _get_candidates()
             t_cm0 = time.perf_counter() if tprof is not None else 0.0
+            step_en = _get_step_enabled_ops(rem_frac_step)
             masks = valid_action_masks(
                 inst,
                 candidates,
                 remaining_s=budget.remaining(),
                 est_op_dt=est_op_dt,
-                enabled_ops=_get_step_enabled_ops(rem_frac_step),
+                enabled_ops=step_en,
             )
+            for _op_e in step_en:
+                if not bool(masks["op_mask"][_op_e]):
+                    op_masked_steps[_op_e] = op_masked_steps.get(_op_e, 0) + 1
             if tprof is not None:
                 tprof["cand_and_mask_s"] += time.perf_counter() - t_cm0
                 t_ph0 = time.perf_counter()
@@ -1004,6 +1034,36 @@ def solve_dyna_lns(
         "torch_action_seed": int(torch_action_seed) if torch_action_seed is not None else None,
         "warmstart_s": float(warmstart_s),
         "warmstart_cos": float(warmstart_cos),
+        "warmstart_init0_cos": float(dp_stats.get("init0_cos", warmstart_cos)),
+        "warmstart_init0_s": float(dp_stats.get("init0_s", 0.0)),
+        "warmstart_sweeps_started": int(dp_stats.get("sweeps_started", 0)),
+        "warmstart_sweeps_completed": int(dp_stats.get("sweeps_completed", 0)),
+        "warmstart_dp_passes": int(dp_stats.get("dp_passes_completed", 0)),
+        "warmstart_mean_dp_pass_s": float(dp_stats.get("mean_dp_pass_s", 0.0)),
+        "warmstart_median_dp_pass_s": float(dp_stats.get("median_dp_pass_s", 0.0)),
+        "warmstart_max_dp_pass_s": float(dp_stats.get("max_dp_pass_s", 0.0)),
+        "warmstart_total_dp_s": float(dp_stats.get("total_dp_s", 0.0)),
+        "warmstart_total_polish_s": float(dp_stats.get("total_polish_s", 0.0)),
+        "warmstart_polish_calls": int(dp_stats.get("polish_calls", 0)),
+        "warmstart_stop_reason": str(dp_stats.get("stop_reason", "unknown")),
+        "warmstart_sweep_cos": list(dp_stats.get("sweep_cos", [])),
+        "warmstart_sweep_gains": list(dp_stats.get("sweep_gains", [])),
+        "warmstart_sweep_times": list(dp_stats.get("sweep_times", [])),
+        "warmstart_cfg": {
+            "max_sweeps": int(dp_warmstart_sweeps),
+            "frac": float(dp_warmstart_frac),
+            "polish": bool(dp_warmstart_polish),
+            "adaptive": bool(dp_warmstart_adaptive),
+            "min_sweeps": int(dp_warmstart_min_sweeps),
+            "gain_decay_ratio": float(dp_warmstart_gain_decay_ratio),
+            "min_rel_gain": float(dp_warmstart_min_rel_gain),
+            "min_gain_rate": float(dp_warmstart_min_gain_rate),
+            "reserve_frac": float(dp_warmstart_reserve_frac),
+        },
+        "est_dt_per_dp_init": float(dt_per_dp),
+        "est_op_dt_init": est_op_dt_init,
+        "est_op_dt_final": {OP_NAMES[k]: float(v) for k, v in est_op_dt.items()},
+        "op_masked_out_steps": {OP_NAMES[k]: int(v) for k, v in op_masked_steps.items()},
         "macro_steps": int(sum(op_counts.values())),
         "neural_calls": int(neural_calls),
         "alns_calls": int(alns_calls),

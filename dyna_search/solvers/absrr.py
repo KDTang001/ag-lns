@@ -20,7 +20,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass, field
 import time
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -1912,8 +1912,21 @@ def construct_dp_warmstart_plan(
     anytime_log: Optional[List[Tuple[float, float]]] = None,
     t_start: Optional[float] = None,
     budget: Optional[WallClockBudget] = None,
+    adaptive_depth: bool = False,
+    adaptive_min_sweeps: int = 1,
+    adaptive_gain_decay_ratio: float = 0.0,
+    adaptive_min_rel_gain: float = 0.0,
+    adaptive_min_gain_rate: float = 0.0,
+    adaptive_reserve_frac: float = 0.0,
+    dp_stats: Optional[Dict[str, Any]] = None,
 ) -> PlanState:
-    """Stage-1 Adjoint Horizon-DP warm-start followed by optional FBA-BSRR monotonic polish."""
+    """Stage-1 Adjoint Horizon-DP warm-start followed by optional FBA-BSRR monotonic polish.
+
+    When `dp_stats` is provided, it is populated in-place with exact measured single-agent
+    DP pass timings, sweep counts, marginal COS gains, and stopping reason.
+    When `adaptive_depth=True`, sweeps may terminate early after `adaptive_min_sweeps` based on
+    measured per-sweep marginal gain decay, relative gain, gain rate, or total-budget reserve.
+    """
     if budget is None:
         budget = WallClockBudget(
             wall_budget_s=None,
@@ -1927,6 +1940,7 @@ def construct_dp_warmstart_plan(
     else:
         eff_dl = dp_deadline if dp_deadline is not None else budget.deadline
 
+    t_init0 = time.perf_counter()
     init0 = construct_greedy_initial_plan(
         inst,
         continuous_effort=continuous_effort,
@@ -1934,19 +1948,71 @@ def construct_dp_warmstart_plan(
         use_adjoint_q=use_adjoint_q,
         polish=False,
     )
+    init0_s = time.perf_counter() - t_init0
     if budget.best is None:
         budget.record_initial(inst, init0, check_feas=True)
     else:
         budget.try_accept(inst, init0, check_feas=True, clone=False)
+    assert budget.best is not None
+    init0_cos = float(budget.best.cos)
 
+    dp_pass_times: List[float] = []
+    sweep_cos: List[float] = []
+    sweep_gains: List[float] = []
+    sweep_times: List[float] = []
+    sweep_gain_rates: List[float] = []
+    total_polish_s = 0.0
+    polish_calls = 0
+    sweeps_started = 0
+    sweeps_completed = 0
+    accepted_updates = 0
+    stop_reason = "max_sweeps"
     last_dp_dt = 0.0
-    for _sw in range(max_sweeps):
-        if eff_dl is not None and time.perf_counter() >= eff_dl:
+    last_polish_dt = 0.0
+    first_gain_rate: Optional[float] = None
+    tot_budget_s = budget.wall_budget_s
+
+    for sw in range(int(max_sweeps)):
+        now_sw = time.perf_counter()
+        if eff_dl is not None and now_sw >= eff_dl:
+            stop_reason = "deadline"
             break
+        if (
+            adaptive_depth
+            and sweeps_completed >= int(adaptive_min_sweeps)
+            and adaptive_reserve_frac > 0.0
+            and budget.deadline is not None
+            and tot_budget_s is not None
+        ):
+            mean_dp = (sum(dp_pass_times) / len(dp_pass_times)) if dp_pass_times else last_dp_dt
+            est_next_sw = inst.num_agents * mean_dp + (last_polish_dt if polish else 0.0)
+            if (budget.deadline - now_sw - est_next_sw) < float(adaptive_reserve_frac) * float(tot_budget_s):
+                stop_reason = "adaptive_reserve"
+                break
+
+        sweeps_started += 1
+        t_sw0 = now_sw
+        cos_sw_start = float(budget.best.cos)
         improved = False
+        broke_early_dl = False
+        broke_early_res = False
+        sw_polish_s = 0.0
+
         for k in range(inst.num_agents):
             now_dp = time.perf_counter()
             if eff_dl is not None and (now_dp >= eff_dl or (last_dp_dt > 0.0 and now_dp + 0.9 * last_dp_dt > eff_dl)):
+                broke_early_dl = True
+                break
+            if (
+                adaptive_depth
+                and sweeps_completed >= int(adaptive_min_sweeps)
+                and adaptive_reserve_frac > 0.0
+                and budget.deadline is not None
+                and tot_budget_s is not None
+                and last_dp_dt > 0.0
+                and (budget.deadline - now_dp - 0.9 * last_dp_dt) < float(adaptive_reserve_frac) * float(tot_budget_s)
+            ):
+                broke_early_res = True
                 break
             assert budget.best is not None
             t_dp0 = now_dp
@@ -1958,18 +2024,24 @@ def construct_dp_warmstart_plan(
                 uniform_effort=uniform_effort,
                 use_adjoint_q=use_adjoint_q,
             )
-            last_dp_dt = max(last_dp_dt, time.perf_counter() - t_dp0)
+            dt_pass = time.perf_counter() - t_dp0
+            dp_pass_times.append(float(dt_pass))
+            last_dp_dt = max(last_dp_dt, dt_pass)
             if cand is not None:
                 if eff_dl is not None and time.perf_counter() > eff_dl:
+                    broke_early_dl = True
                     break
                 if cand.cos > budget.best.cos + 1e-12:
                     if budget.try_accept(inst, cand, check_feas=True, clone=False, accept_deadline=eff_dl):
                         improved = True
+                        accepted_updates += 1
                 elif polish and (eff_dl is None or time.perf_counter() < eff_dl):
                     for _ps in range(2):
                         if eff_dl is not None and time.perf_counter() >= eff_dl:
+                            broke_early_dl = True
                             break
                         prev_c_k = cand.cos
+                        t_p0 = time.perf_counter()
                         _, mv_k = fba_bsrr_window(
                             inst,
                             cand,
@@ -1983,17 +2055,24 @@ def construct_dp_warmstart_plan(
                             rng=rng,
                             deadline=eff_dl,
                         )
+                        p_dt = time.perf_counter() - t_p0
+                        total_polish_s += p_dt
+                        sw_polish_s += p_dt
+                        polish_calls += 1
                         if budget.try_accept(inst, cand, check_feas=True, clone=True, accept_deadline=eff_dl):
                             improved = True
+                            accepted_updates += 1
                         if mv_k == 0 or cand.cos <= prev_c_k + 1e-12:
                             break
-        if polish and (eff_dl is None or time.perf_counter() < eff_dl):
+        if polish and not broke_early_dl and not broke_early_res and (eff_dl is None or time.perf_counter() < eff_dl):
             assert budget.best is not None
             work_p = budget.best.clone(copy_cache=True)
             for _p in range(3):
                 if eff_dl is not None and time.perf_counter() >= eff_dl:
+                    broke_early_dl = True
                     break
                 prev_c = work_p.cos
+                t_p0 = time.perf_counter()
                 _, mv = fba_bsrr_window(
                     inst,
                     work_p,
@@ -2006,14 +2085,85 @@ def construct_dp_warmstart_plan(
                     rng=rng,
                     deadline=eff_dl,
                 )
+                p_dt = time.perf_counter() - t_p0
+                total_polish_s += p_dt
+                sw_polish_s += p_dt
+                polish_calls += 1
                 if mv == 0 or work_p.cos <= prev_c + 1e-12:
                     break
                 if budget.try_accept(inst, work_p, check_feas=True, clone=True, accept_deadline=eff_dl):
                     improved = True
+                    accepted_updates += 1
                 elif (eff_dl is not None and time.perf_counter() >= eff_dl) or budget.expired():
+                    broke_early_dl = True
                     break
-        if not improved:
+
+        sw_dt = time.perf_counter() - t_sw0
+        sw_cos = float(budget.best.cos)
+        sw_gain = sw_cos - cos_sw_start
+        sw_rate = sw_gain / max(sw_dt, 1e-6)
+        sweep_cos.append(sw_cos)
+        sweep_gains.append(sw_gain)
+        sweep_times.append(sw_dt)
+        sweep_gain_rates.append(sw_rate)
+        last_polish_dt = sw_polish_s
+        if first_gain_rate is None and sw_gain > 1e-12:
+            first_gain_rate = sw_rate
+        if not broke_early_dl and not broke_early_res:
+            sweeps_completed += 1
+
+        if broke_early_dl:
+            stop_reason = "deadline"
             break
+        if broke_early_res:
+            stop_reason = "adaptive_reserve"
+            break
+        if not improved:
+            stop_reason = "no_improvement"
+            break
+        if adaptive_depth and sweeps_completed >= int(adaptive_min_sweeps) and (sw + 1) < int(max_sweeps):
+            if (
+                adaptive_gain_decay_ratio > 0.0
+                and first_gain_rate is not None
+                and first_gain_rate > 0.0
+                and sw_rate <= float(adaptive_gain_decay_ratio) * float(first_gain_rate)
+            ):
+                stop_reason = "adaptive_gain_decay"
+                break
+            if (
+                adaptive_min_rel_gain > 0.0
+                and (sw_gain / max(1.0 - cos_sw_start, 1e-6)) < float(adaptive_min_rel_gain)
+            ):
+                stop_reason = "adaptive_min_rel_gain"
+                break
+            if adaptive_min_gain_rate > 0.0 and sw_rate < float(adaptive_min_gain_rate):
+                stop_reason = "adaptive_min_gain_rate"
+                break
+
+    if dp_stats is not None:
+        n_dp = len(dp_pass_times)
+        tot_dp_s = float(sum(dp_pass_times))
+        dp_stats.update({
+            "init0_s": float(init0_s),
+            "init0_cos": float(init0_cos),
+            "dp_passes_completed": int(n_dp),
+            "sweeps_started": int(sweeps_started),
+            "sweeps_completed": int(sweeps_completed),
+            "dp_pass_times": [float(x) for x in dp_pass_times],
+            "mean_dp_pass_s": float(tot_dp_s / n_dp) if n_dp > 0 else 0.0,
+            "median_dp_pass_s": float(np.median(dp_pass_times)) if n_dp > 0 else 0.0,
+            "max_dp_pass_s": float(max(dp_pass_times)) if n_dp > 0 else 0.0,
+            "total_dp_s": tot_dp_s,
+            "total_polish_s": float(total_polish_s),
+            "polish_calls": int(polish_calls),
+            "sweep_cos": sweep_cos,
+            "sweep_gains": sweep_gains,
+            "sweep_times": sweep_times,
+            "sweep_gain_rates": sweep_gain_rates,
+            "accepted_updates": int(accepted_updates),
+            "stop_reason": str(stop_reason),
+        })
+
     assert budget.best is not None
     return budget.best
 
