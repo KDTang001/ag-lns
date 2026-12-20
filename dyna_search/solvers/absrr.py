@@ -1963,6 +1963,12 @@ def construct_dp_warmstart_plan(
     sweep_gain_rates: List[float] = []
     total_polish_s = 0.0
     polish_calls = 0
+    polish_accepted = 0
+    polish_gain_cos = 0.0
+    dp_accepted = 0
+    dp_discarded_deadline = 0
+    dp_discarded_nonimp = 0
+    dp_gain_cos = 0.0
     sweeps_started = 0
     sweeps_completed = 0
     accepted_updates = 0
@@ -2029,41 +2035,54 @@ def construct_dp_warmstart_plan(
             last_dp_dt = max(last_dp_dt, dt_pass)
             if cand is not None:
                 if eff_dl is not None and time.perf_counter() > eff_dl:
+                    dp_discarded_deadline += 1
                     broke_early_dl = True
                     break
                 if cand.cos > budget.best.cos + 1e-12:
+                    prev_best_dp = float(budget.best.cos)
                     if budget.try_accept(inst, cand, check_feas=True, clone=False, accept_deadline=eff_dl):
                         improved = True
                         accepted_updates += 1
-                elif polish and (eff_dl is None or time.perf_counter() < eff_dl):
-                    for _ps in range(2):
-                        if eff_dl is not None and time.perf_counter() >= eff_dl:
-                            broke_early_dl = True
-                            break
-                        prev_c_k = cand.cos
-                        t_p0 = time.perf_counter()
-                        _, mv_k = fba_bsrr_window(
-                            inst,
-                            cand,
-                            0,
-                            inst.horizon - 1,
-                            agent_ids=[k],
-                            max_sweeps=1,
-                            continuous_effort=continuous_effort,
-                            uniform_effort=uniform_effort,
-                            use_adjoint_q=use_adjoint_q,
-                            rng=rng,
-                            deadline=eff_dl,
-                        )
-                        p_dt = time.perf_counter() - t_p0
-                        total_polish_s += p_dt
-                        sw_polish_s += p_dt
-                        polish_calls += 1
-                        if budget.try_accept(inst, cand, check_feas=True, clone=True, accept_deadline=eff_dl):
-                            improved = True
-                            accepted_updates += 1
-                        if mv_k == 0 or cand.cos <= prev_c_k + 1e-12:
-                            break
+                        dp_accepted += 1
+                        dp_gain_cos += max(0.0, float(budget.best.cos) - prev_best_dp)
+                    elif eff_dl is not None and time.perf_counter() > eff_dl:
+                        dp_discarded_deadline += 1
+                    else:
+                        dp_discarded_nonimp += 1
+                else:
+                    dp_discarded_nonimp += 1
+                    if polish and (eff_dl is None or time.perf_counter() < eff_dl):
+                        for _ps in range(2):
+                            if eff_dl is not None and time.perf_counter() >= eff_dl:
+                                broke_early_dl = True
+                                break
+                            prev_c_k = cand.cos
+                            t_p0 = time.perf_counter()
+                            _, mv_k = fba_bsrr_window(
+                                inst,
+                                cand,
+                                0,
+                                inst.horizon - 1,
+                                agent_ids=[k],
+                                max_sweeps=1,
+                                continuous_effort=continuous_effort,
+                                uniform_effort=uniform_effort,
+                                use_adjoint_q=use_adjoint_q,
+                                rng=rng,
+                                deadline=eff_dl,
+                            )
+                            p_dt = time.perf_counter() - t_p0
+                            total_polish_s += p_dt
+                            sw_polish_s += p_dt
+                            polish_calls += 1
+                            prev_best_pk = float(budget.best.cos)
+                            if budget.try_accept(inst, cand, check_feas=True, clone=True, accept_deadline=eff_dl):
+                                improved = True
+                                accepted_updates += 1
+                                polish_accepted += 1
+                                polish_gain_cos += max(0.0, float(budget.best.cos) - prev_best_pk)
+                            if mv_k == 0 or cand.cos <= prev_c_k + 1e-12:
+                                break
         if polish and not broke_early_dl and not broke_early_res and (eff_dl is None or time.perf_counter() < eff_dl):
             assert budget.best is not None
             work_p = budget.best.clone(copy_cache=True)
@@ -2091,9 +2110,12 @@ def construct_dp_warmstart_plan(
                 polish_calls += 1
                 if mv == 0 or work_p.cos <= prev_c + 1e-12:
                     break
+                prev_best_pg = float(budget.best.cos)
                 if budget.try_accept(inst, work_p, check_feas=True, clone=True, accept_deadline=eff_dl):
                     improved = True
                     accepted_updates += 1
+                    polish_accepted += 1
+                    polish_gain_cos += max(0.0, float(budget.best.cos) - prev_best_pg)
                 elif (eff_dl is not None and time.perf_counter() >= eff_dl) or budget.expired():
                     broke_early_dl = True
                     break
@@ -2156,6 +2178,12 @@ def construct_dp_warmstart_plan(
             "total_dp_s": tot_dp_s,
             "total_polish_s": float(total_polish_s),
             "polish_calls": int(polish_calls),
+            "polish_accepted": int(polish_accepted),
+            "polish_gain_cos": float(polish_gain_cos),
+            "dp_accepted": int(dp_accepted),
+            "dp_discarded_deadline": int(dp_discarded_deadline),
+            "dp_discarded_nonimp": int(dp_discarded_nonimp),
+            "dp_gain_cos": float(dp_gain_cos),
             "sweep_cos": sweep_cos,
             "sweep_gains": sweep_gains,
             "sweep_times": sweep_times,

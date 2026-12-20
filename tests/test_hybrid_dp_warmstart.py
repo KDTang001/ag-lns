@@ -100,3 +100,32 @@ def test_adaptive_warmstart_stats_and_stopping():
     assert m2["warmstart_stop_reason"] in (
         "max_sweeps", "no_improvement", "adaptive_gain_decay", "deadline", "adaptive_reserve"
     )
+
+
+def test_telemetry_and_naive_dt_control():
+    inst = _make_inst(seed=505, turn=60.0)
+    p_naive, _, m_naive = solve_dyna_lns(
+        inst, mode="factorized_alns", op_sel="uniform", tgt_sel="uniform", temp_sel="uniform",
+        max_macro_steps=4, op3_mode="disable", tol_max=0.0, seed=5004,
+        dp_warmstart_frac=0.45, dp_warmstart_sweeps=1, dp_warmstart_polish=True,
+        use_measured_dp_dt=False,
+    )
+    p_meas, _, m_meas = solve_dyna_lns(
+        inst, mode="factorized_alns", op_sel="uniform", tgt_sel="uniform", temp_sel="uniform",
+        max_macro_steps=4, op3_mode="disable", tol_max=0.0, seed=5004,
+        dp_warmstart_frac=0.45, dp_warmstart_sweeps=1, dp_warmstart_polish=True,
+        use_measured_dp_dt=True,
+    )
+    assert check_plan_feasibility(inst, p_naive, check_efforts=True).feasible
+    assert check_plan_feasibility(inst, p_meas, check_efforts=True).feasible
+    assert m_naive["use_measured_dp_dt"] is False
+    assert m_meas["use_measured_dp_dt"] is True
+    assert m_meas["est_dt_per_dp_init"] <= m_naive["est_dt_per_dp_init"] + 1e-6
+    tot_dp = (
+        m_meas["warmstart_dp_accepted"]
+        + m_meas["warmstart_dp_discarded_deadline"]
+        + m_meas["warmstart_dp_discarded_nonimp"]
+    )
+    assert tot_dp == m_meas["warmstart_dp_passes"]
+    assert m_meas["warmstart_polish_gain_cos"] >= 0.0
+    assert m_meas["warmstart_dp_gain_cos"] >= 0.0

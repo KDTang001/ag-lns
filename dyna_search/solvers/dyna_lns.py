@@ -332,6 +332,7 @@ def solve_dyna_lns(
     dp_warmstart_min_rel_gain: float = 0.0,
     dp_warmstart_min_gain_rate: float = 0.0,
     dp_warmstart_reserve_frac: float = 0.0,
+    use_measured_dp_dt: bool = True,
     tol_max: float = 0.0,
     alns_cfg: Optional[ALNSConfig] = None,
     window_len: int = 12,
@@ -444,9 +445,10 @@ def solve_dyna_lns(
     # DP operator time estimates and prematurely mask out Op1/Op2/Op3.
     n_dp_done = int(dp_stats.get("dp_passes_completed", 0))
     mean_dp_pass = float(dp_stats.get("mean_dp_pass_s", 0.0))
-    if n_dp_done > 0 and mean_dp_pass > 0.0:
+    if bool(use_measured_dp_dt) and n_dp_done > 0 and mean_dp_pass > 0.0:
         dt_per_dp = max(mean_dp_pass, 0.005)
     else:
+        # Legacy 086d3e0 naive estimate (preserved as explicit attribution control)
         dt_per_dp = max(warmstart_s / max(inst.num_agents, 1), 0.005)
     est_op_dt: Dict[int, float] = {
         OP_LOCAL_FBA: max(0.004, 0.4 * dt_per_dp),
@@ -1045,6 +1047,13 @@ def solve_dyna_lns(
         "warmstart_total_dp_s": float(dp_stats.get("total_dp_s", 0.0)),
         "warmstart_total_polish_s": float(dp_stats.get("total_polish_s", 0.0)),
         "warmstart_polish_calls": int(dp_stats.get("polish_calls", 0)),
+        "warmstart_polish_accepted": int(dp_stats.get("polish_accepted", 0)),
+        "warmstart_polish_gain_cos": float(dp_stats.get("polish_gain_cos", 0.0)),
+        "warmstart_dp_accepted": int(dp_stats.get("dp_accepted", 0)),
+        "warmstart_dp_discarded_deadline": int(dp_stats.get("dp_discarded_deadline", 0)),
+        "warmstart_dp_discarded_nonimp": int(dp_stats.get("dp_discarded_nonimp", 0)),
+        "warmstart_dp_gain_cos": float(dp_stats.get("dp_gain_cos", 0.0)),
+        "use_measured_dp_dt": bool(use_measured_dp_dt),
         "warmstart_stop_reason": str(dp_stats.get("stop_reason", "unknown")),
         "warmstart_sweep_cos": list(dp_stats.get("sweep_cos", [])),
         "warmstart_sweep_gains": list(dp_stats.get("sweep_gains", [])),
