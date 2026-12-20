@@ -1,0 +1,25 @@
+\begin{table}[htbp]
+\centering
+\caption{Asymptotic time and memory complexity per iteration/update. $N=HW$ cells, $T$ horizon, $K$ agents, $d_A=\max |A_k|$, $d_V=\max |V_k|$, $d_M=\mathrm{nnz}(M)/N\le 9$, $L_w\le T$ window length, $Q=\max Q_k$, $G=4$ pheromone epochs.}
+\label{tab:complexity}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{l cc l}
+\toprule
+Component / Method & Time per Iteration & Space & Structural Remark \\
+\midrule
+Full \texttt{evaluate\_cos} & $O(T N d_M)$ & $O(TN)$ & Recomputes unchanged prefix/suffix \\
+Incremental Window Eval (Alg.~1) & $O(L_w N d_M)$ & $O(TN)$ & $5.64\times$--$11.77\times$ speedup ($|{\Delta J}|{<}3{\times}10^{-15}$) \\
+Step Sensitivity + Discrete Effort & $O(d_V Q)$ & $O(N d_V)$ & Exact via Thm.~1 + Cor.~1 ($O(d_V + Q\log d_V)$ w/ heap) \\
+Step Sensitivity + Continuous KKT & $O(d_V \log d_V)$ & $O(N d_V)$ & Closed-form, zero root-finding error \\
+\texttt{FBA-BSRR} Sweep (Op0, Alg.~2) & $O(S_{\max} L_w (K_{\mathrm{sub}} d_A d_V Q + N d_M))$ & $O(TN + K T d_V)$ & Linear in $N$, $L_w$, $K_{\mathrm{sub}}$ \\
+\texttt{Single-DP} (Op1, turn-limited) & $O(T |E_A| d_A)$ & $O(T |E_A|)$ & Edge-state DP; bottleneck at $100{\times}100$ \\
+Stratified Pheromone Update & $O(KT)$ & $O(G |E_A|)$ & Replaces $O(N^2)$ dense table \\
+NGASP \citep{Gao2026NGASP} & $O(N^2 + A K T d_A)$ & $O(N^2)$ & Dense edge matrix + static GNN \\
+CMV \citep{Wen2026CMV} & $O(K T d_A)$ & $O(N)$ & Fast, strictly myopic (no $q_t$) \\
+Exact MILP (HiGHS, Prop.~3) & Exp.\ in $KTN$ & $O(KTNQ)$ & Reference certifier ($5{\times}5$) \\
+\bottomrule
+\end{tabular}
+}
+\end{table}

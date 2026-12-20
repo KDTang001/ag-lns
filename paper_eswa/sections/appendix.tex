@@ -1,0 +1,43 @@
+\section{Hybrid Neural Controller and Semi-MDP PPO Specification}
+\label{app:hybrid_ppo}
+
+To isolate whether learned global search control improves over uniform or adaptive selection while avoiding per-step GNN overhead, three specialist controllers were trained and evaluated under \texttt{op3\_mode=disable} (fixed \texttt{hybrid\_stag\_trig=2}, \texttt{hybrid\_cooldown=2}):
+\begin{itemize}
+  \item \textbf{\texttt{Hybrid-Spec-MLP} (\texttt{MLPLNSController})}: Processes candidate vectors and segment summary statistics through a 64-dim MLP projection, a single pre-norm Transformer self-attention layer (\texttt{d\_model}=64, \texttt{nhead}=4, \texttt{dim\_feedforward}=128, GELU), global state pooling (mean + max + encoded global vector), and factored autoregressive actor heads ($\mathrm{op} \to \mathrm{target} \to \mathrm{temp}$) plus a scalar value critic. No graph message passing.
+  \item \textbf{\texttt{Hybrid-Spec-Static} (\texttt{NeuralLNSController}, static $H_0$)}: Prepends a 4-layer sparse edge-gated GNN (\texttt{hidden\_dim}=32) computed \emph{once} at the initial warmstart state, pooling node embeddings along each candidate window segment and halo via vectorized scatter/gather pooling before the identical attention and actor--critic heads.
+  \item \textbf{\texttt{Hybrid-Spec-GNN} (\texttt{NeuralLNSController}, dynamic)}: Refreshes the 4-layer sparse GNN embeddings whenever the incumbent plan version changes and a stagnation trigger fires.
+\end{itemize}
+
+\textbf{Training Protocol (\texttt{LNSPPOConfig}).} Each architecture was trained with 4 independent seeds ($\{101, 202, 303, 404\}$) using chunked Semi-MDP PPO \citep{Schulman2017PPO} with exact option-reward telescoping across ALNS cooldown steps ($\mathrm{reward} = (\COS_{\mathrm{best}}^{\mathrm{next}} - \COS_{\mathrm{best}}^{\mathrm{prev}}) / \max(1 - \COS_0, \epsilon)$, $\gamma_{\mathrm{RL}}=1.0$, $\lambda_{\mathrm{GAE}}=0.92$, \texttt{rollout\_chunk}=16 with Critic bootstrapping before true wall-clock expiry, zero bootstrap on true expiry). Key optimizer settings: AdamW $\mathrm{lr}=3{\times}10^{-4}\to 3{\times}10^{-5}$, weight decay $10^{-5}$, clip $\epsilon=0.15$, 4 PPO epochs, \texttt{vf\_coef}=0.5, \texttt{entropy\_coef}=0.015, \texttt{target\_kl}=0.02, grad clip $1.0$, \texttt{batch\_episodes}=8, training sampler spanning $N\in\{16^2,\dots,36^2\}$, $K\in\{1,\dots,5\}$, $T\in\{24,28,36,45\}$, $45\%$ synthetic DEM, $45\%$ turn-limited ($55^\circ/60^\circ$), and $20\%$ discounted ($\gamma=0.96$). Early stopping selected checkpoints on a disjoint 9-instance held-out validation set (seeds \texttt{7100--7302}).
+
+\section{Stage-2 Real-DEM Crop-Level and Supplementary Instance-Level Summary}
+\label{app:core_supp}
+In the main text (Table~\ref{tab:core_ablation}), Real-DEM core ablation uses $n{=}5$ crops per tile as primary inference. For completeness against Table~\ref{tab:core_ablation}'s parenthetical counts, the exact supplementary $n{=}15$ instance-level 5-suite cumulative $W/T/L$ (over 82 instances) and Holm $<0.05$ counts are:
+\begin{itemize}
+  \item \texttt{w/o Adjoint Guidance}: $1/0/81$, $5/5$ Holm (synth $1/0/51$, $3/3$; Real crops $0/0/5$ each, $p_r=0.0625$);
+  \item \texttt{w/o Incremental Eval}: $0/1/81$, $5/5$ Holm (synth $0/1/51$, $3/3$; Real crops $0/0/5$ each, $p_r=0.0625$);
+  \item \texttt{Single-DP Only}: $13/0/69$, $3/5$ Holm (synth $8/0/44$, $2/3$; \texttt{Real-A} $0/0/5$ $p_r=0.0625$, \texttt{Real-C} $1/0/4$ $p_r=0.3125$);
+  \item \texttt{Classical FAB-DP}: $17/0/65$, $4/5$ Holm (synth $13/0/39$, $2/3$; \texttt{Real-A} $1/0/4$ $p_r=0.125$, \texttt{Real-C} $0/0/5$ $p_r=0.0625$);
+  \item \texttt{w/o Op0}: $20/0/62$, $3/5$ Holm (synth $15/0/37$, $1/3$; Real crops $0/0/5$ each, $p_r=0.0625$);
+  \item \texttt{with Op3}: $25/0/57$, $1/5$ Holm (worse on \texttt{Real-A} supp.\ $n{=}15$; crops $0/0/5$ $p_r=0.0625$);
+  \item \texttt{w/o Op2}: $35/0/47$, $0/5$ Holm (synth $20/0/32$, $0/3$; \texttt{Real-A} $1/0/4$ $p_r=0.125$, \texttt{Real-C} $3/0/2$ $p_r=1.00$);
+  \item \texttt{w/o Op1}: $38/0/44$, $0/5$ Holm (synth $25/0/27$, $0/3$; Real crops $2/0/3$ each).
+\end{itemize}
+
+\section{Complete 12-Suite Equal-Wall-Clock Benchmark Tables}
+\label{app:full_tables}
+\setcounter{table}{0}
+Tables~\ref{tab:suite_1}--\ref{tab:suite_12} report complete per-suite statistics for all 15 methods across the unified single-batch evaluation. For \texttt{Real-A/B/C}, primary $n{=}5$ crop-level contrasts are shown; complete $n{=}15$ supplementary contrasts and all 4 external-baseline families are stored in \texttt{runs/paper\_final/paired\_contrasts.csv}.
+
+\input{tables/tbl_full_12suites}
+
+\section{Reproducibility Scripts and Artifacts}
+\label{app:repro}
+All experiments, tables, and figures regenerate deterministically from branch \texttt{feat/neural-lns-controller} using:
+\begin{itemize}
+  \item \texttt{scripts/run\_journal\_stage1\_2.py}: Stage~1 $2\times 2$ CRN ablation, Stage~2 core ablation, and incremental microbenchmark.
+  \item \texttt{scripts/run\_journal\_stage3\_final.py}: Single-batch 12-suite $\times$ 15-method equal-wall-clock benchmark, Real-DEM flat-terrain counterfactuals, and trajectory export.
+  \item \texttt{scripts/verify\_milp\_bounds.py}: Parallel HiGHS $180\,\mathrm{s}$ certification of $15/15$ exact optima on \texttt{Table~1A} and \texttt{Table~1B}.
+  \item \texttt{scripts/build\_journal\_paper\_assets.py}: Dual-unit statistical aggregation, Table~4B external tests, unified Table~6, vector PDF/PNG figures, and discussion report.
+  \item \texttt{scripts/generate\_eswa\_latex\_tables.py}: Zero-manual-transcription generator for all 11 LaTeX tables included in this manuscript.
+\end{itemize}

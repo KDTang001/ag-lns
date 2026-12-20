@@ -1,0 +1,79 @@
+\documentclass[preprint,11pt,authoryear]{elsarticle}
+
+\usepackage[margin=0.78in]{geometry}
+\usepackage{amsmath,amssymb,amsthm,bm,mathtools}
+\usepackage{booktabs,multirow,array,threeparttable}
+\usepackage{graphicx}
+\usepackage{subcaption}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+\journal{Expert Systems with Applications}
+
+% Theorem environments
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}{Lemma}
+\newtheorem{corollary}{Corollary}
+\newtheorem{proposition}{Proposition}
+\theoremstyle{remark}
+\newtheorem{remark}{Remark}
+
+% Clean macros
+\newcommand{\bp}{\,\mathrm{bp}}
+\newcommand{\COS}{\mathrm{COS}}
+\newcommand{\NNZ}{\mathrm{nnz}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\one}{\mathbf{1}}
+\newcommand{\had}{\odot}
+\newcommand{\ind}{\mathbb{I}}
+\newcommand{\UU}{\texttt{UU}}
+
+\begin{document}
+
+\begin{frontmatter}
+
+\title{Adjoint-Guided Incremental Large Neighborhood Search for Multi-Agent Moving-Target Search Over Occluded 2.5D Terrain}
+
+\author[inst1]{First Author\corref{cor1}}
+\ead{author@example.edu}
+\cortext[cor1]{Corresponding author. Replace placeholder author metadata prior to formal submission.}
+\affiliation[inst1]{organization={Department of Systems and Control Engineering (Placeholder)},
+            city={City},
+            country={Country}}
+
+\begin{abstract}
+Cooperative unmanned aerial vehicle (UAV) search for moving targets over complex terrain requires jointly optimizing kinematically feasible trajectories, scan-effort allocation, and line-of-sight (LoS) visibility under finite wall-clock budgets. Unlike static routing problems, Markov target drift globally couples decisions across the planning horizon, breaking locality assumptions used in scope-restricted heuristics while causing full-horizon objective re-evaluations to bottleneck anytime improvement. Building upon classical forward--backward search theory, we develop an exact sparse adjoint framework and a decoupled, turn-constrained multi-neighborhood optimization engine (\texttt{DyNA-LNS}) for heterogeneous multi-agent dynamic target search over occluded 2.5D digital elevation models (DEMs). Specifically, we derive: (i) an $O(TN d_M)$ sparse forward--backward adjoint recursion supporting both undiscounted and time-discounted cumulative probability of success (COS), yielding exact $O(|V_k|)$ single-step global sensitivity and exact single-step effort allocation (discrete marginal greedy and closed-form KKT water-filling); (ii) exact incremental window evaluation and backward adjoint retreat that achieve $5.64\times$--$11.77\times$ pure evaluation speedup with machine-precision parity ($|\Delta J| < 3\times 10^{-15}$); (iii) strict bounded-turn edge-state horizon pruning with dead-end-free rollback; and (iv) a tight Big-$M$ mixed-integer linear program (MILP) whose optimal objective value matches the exact nonlinear objective. Across a single-batch equal-wall-clock benchmark covering 12 synthetic and real Mapzen DEM suites (15 methods, $R=3$ solve seeds, 4 neural training seeds, primary crop-level $n=5$ inference on Real-DEM), our zero-hyperparameter canonical solver (\UU) achieves $100.0\%$ trajectory/effort feasibility, verified $0.00\%$ (\texttt{Table~1A}) and $0.09\%$ (\texttt{Table~1B}) gaps against $15/15$ certified exact MILP optima, $6/6$ synthetic Holm-significant wins against each of four external baselines (\texttt{CMV}, \texttt{DACS}, \texttt{NGASP}, and \texttt{FAB-Pointwise}), and mean leads over \texttt{Classical FAB-DP} on $10/12$ suites ($3/6$ synthetic Holm-significant; $0/6$ Real-DEM crop-level due to the exact two-sided Wilcoxon floor $p=0.0625$). In controlled $2\times 2$ factorized ablations and stagnation-triggered Hybrid-PPO experiments, neither adaptive operator/target bandits nor neural (MLP/GNN-PPO) outer controllers outperform uniform selection over the exact mathematical operators ($0/12$ Holm wins). We also honestly characterize limitations on $100{\times}100$ ($K=8$) grids against heavy-warmstart DP solvers, scene-dependent dual-agent coupling (\texttt{Op2}, $0/5$ Holm-significant), single-tile DEM statistical power, and non-preemptive tail runtimes.
+\end{abstract}
+
+\begin{keyword}
+Moving-target search \sep Adjoint sensitivity \sep Large neighborhood search \sep Effort allocation \sep Digital elevation model \sep Multi-UAV path planning \sep Kinematic constraints
+\end{keyword}
+
+\end{frontmatter}
+
+\input{sections/01_introduction}
+\input{sections/02_related_work}
+\input{sections/03_formulation_adjoint}
+\input{sections/04_dyna_lns_algorithm}
+\input{sections/05_experimental_setup}
+\input{sections/06_results}
+\input{sections/07_discussion_conclusion}
+
+\section*{Data and Code Availability}
+All source code, frozen experiment outputs (Stage~1--3 JSON/NPZ logs, verified $15/15$ MILP bounds, unified CSV tables, and publication figure scripts), and automated unit tests (65 passing tests) are maintained on branch \texttt{feat/neural-lns-controller} of the project repository. Mapzen Terrain Tiles (Skadi 1-arc-second HGT) provenance, tile URLs, and SHA-256 digests are recorded in \texttt{dyna\_search/data/real\_dem\_manifest.json}; all target priors, drift fields, sensing weights, and UAV kinematics are simulated.
+
+\section*{Declaration of Competing Interest}
+The authors declare that they have no known competing financial interests or personal relationships that could have appeared to influence the work reported in this paper.
+
+\appendix
+\input{sections/appendix}
+
+\bibliographystyle{elsarticle-harv}
+\bibliography{references}
+
+\end{document}

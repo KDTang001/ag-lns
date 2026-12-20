@@ -1,0 +1,27 @@
+\begin{table}[htbp]
+\centering
+\caption{Comparison of problem scope and algorithmic properties against foundational search theory and recent dynamic-search / LNS methods.}
+\label{tab:novelty}
+\scriptsize
+\setlength{\tabcolsep}{2.8pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{l ccccccc c}
+\toprule
+Work & Moving & Path+Effort & Exact $q_t$ & Inc.\ Win. & Het.\ $K{\ge}2$ & DEM & Exact & Controlled \\
+ & Target & Joint Opt. & (Sparse) & Eval & + Turn Lim. & LoS & MILP & ALNS/RL \\
+\midrule
+\citet{Brown1980OptimalSearch} & Yes & Effort & Yes$^\ast$ & No & No & No & No & N/A \\
+\citet{Washburn1983FAB} (FAB) & Yes & Pointwise & Yes$^\ast$ & No & No/Lim. & No & No & N/A \\
+\citet{Eagle1984Constrained,EagleYee1990BB} & Yes & Single look & No & No & No & No & B\&B & N/A \\
+\citet{Wen2026CMV} (CMV) & Modelled$^\dagger$ & No (myopic) & No & No & Yes (no turn) & No & No & N/A \\
+\citet{Gao2026NGASP} (NGASP) & Yes & No & No & No & No ($O(N^2)$) & No & No & Static GNN \\
+\citet{Tran2026DyNACO} (DyNACO) & No (static) & No & No & SRR$^\ddagger$ & CVRP only & No & No & Dyn.\ GNN \\
+\citet{Chen2026MAAGLNS} (MAAGLNS) & No (static) & Coverage & No & No & Truck+UAV & No & Gurobi & ALNS \\
+\midrule
+\textbf{Ours (\texttt{DyNA-LNS}, UU)} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} & \textbf{15/15} & \textbf{2$\times$2 + PPO} \\
+\bottomrule
+\end{tabular}
+}
+\vspace{2pt}
+\begin{minipage}{0.98\linewidth}\scriptsize $^\ast$Unconstrained or pointwise-search formulations (not full-FoV turn-constrained multi-agent paths over occluded DEMs). $^\dagger$Drift derived mathematically but experiments evaluated zero-drift isotropic diffusion. $^\ddagger$Scope-restricted refinement (SRR) locality breaks under Markov belief drift.\end{minipage}
+\end{table}

@@ -1,0 +1,44 @@
+\begin{table}[htbp]
+\centering
+\caption{Small-scale exact MILP optimality verification (Proposition~3) using certified $15/15$ global optima and HiGHS dual upper bounds ($\mathrm{time\_limit}=180\,\mathrm{s}$, $\mathrm{mip\_rel\_gap}=10^{-6}$). Both \emph{Proven Gap} and \emph{Dual Gap} are computed with identical formulas across archived and Stage-3 solvers over all 15 instances per table.}
+\label{tab:milp}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lccccc l}
+\toprule
+Method & Mean COS $\pm$ SD & Proven Gap & Dual Gap & Time (s) & Feas. & Source \\
+\midrule
+\multicolumn{7}{l}{\textbf{Table 1A: $5\times 5$, $K=1$, $T=5$, $Q=2$ (15/15 optimal)}} \\
+\addlinespace[2pt]
+Exact MILP (Verified 15/15) & $0.19434 \pm 0.03788$ & 0.00\% & 0.00\% & 13.292 & 100.0\% & MILP-verify (180\,s) \\
+Exact MILP (arch. 30s) & $0.19434 \pm 0.03788$ & 0.00\% & 0.00\% & 10.387 & 100.0\% & Archived \\
+CMV (ESWA'26) & $0.17267 \pm 0.03837$ & 11.41\% & 11.41\% & 0.001 & 100.0\% & Archived \\
+PDG & $0.19336 \pm 0.03796$ & 0.52\% & 0.52\% & 0.006 & 100.0\% & Archived \\
+DACS & $0.19387 \pm 0.03795$ & 0.25\% & 0.25\% & 0.042 & 100.0\% & Archived \\
+NGASP (TEVC'26) & $0.19392 \pm 0.03794$ & 0.23\% & 0.23\% & 0.056 & 100.0\% & Archived \\
+Unguided A-BSRR & $0.19434 \pm 0.03788$ & 0.00\% & 0.00\% & 0.070 & 100.0\% & Archived \\
+Static-Prior DyNA & $0.19434 \pm 0.03788$ & 0.00\% & 0.00\% & 0.077 & 100.0\% & Archived \\
+DyNA-Search (Ours) & $0.19434 \pm 0.03788$ & 0.00\% & 0.00\% & 0.103 & 100.0\% & Archived \\
+Classical FAB-DP & $0.19434 \pm 0.03788$ & 0.00\% & 0.00\% & 0.001 & 100.0\% & Stage-3 ($R{=}3$) \\
+Adaptive-ALNS (Full) & $0.19434 \pm 0.03788$ & 0.00\% & 0.00\% & 0.026 & 100.0\% & Stage-3 ($R{=}3$) \\
+Frozen DyNA-LNS (UU) & $0.19434 \pm 0.03788$ & 0.00\% & 0.00\% & 0.023 & 100.0\% & Stage-3 ($R{=}3$) \\
+\midrule
+\multicolumn{7}{l}{\textbf{Table 1B: $5\times 5$, $K=2$, $T=4$, $Q=1$ (15/15 optimal)}} \\
+\addlinespace[2pt]
+Exact MILP (Verified 15/15) & $0.20507 \pm 0.05695$ & 0.00\% & 0.00\% & 14.630 & 100.0\% & MILP-verify (180\,s) \\
+Exact MILP (arch. 30s) & $0.20494 \pm 0.05691$ & 0.06\% & 0.06\% & 10.820 & 100.0\% & Archived \\
+CMV (ESWA'26) & $0.17145 \pm 0.04994$ & 16.24\% & 16.24\% & 0.001 & 100.0\% & Archived \\
+PDG & $0.20304 \pm 0.05679$ & 1.00\% & 1.00\% & 0.008 & 100.0\% & Archived \\
+DACS & $0.20435 \pm 0.05667$ & 0.33\% & 0.33\% & 0.066 & 100.0\% & Archived \\
+NGASP (TEVC'26) & $0.20427 \pm 0.05671$ & 0.37\% & 0.37\% & 0.091 & 100.0\% & Archived \\
+Unguided A-BSRR & $0.20505 \pm 0.05697$ & 0.01\% & 0.01\% & 0.066 & 100.0\% & Archived \\
+Static-Prior DyNA & $0.20435 \pm 0.05664$ & 0.31\% & 0.31\% & 0.075 & 100.0\% & Archived \\
+DyNA-Search (Ours) & $0.20419 \pm 0.05660$ & 0.39\% & 0.39\% & 0.124 & 100.0\% & Archived \\
+Classical FAB-DP & $0.20370 \pm 0.05650$ & 0.61\% & 0.61\% & 0.002 & 100.0\% & Stage-3 ($R{=}3$) \\
+Adaptive-ALNS (Full) & $0.20502 \pm 0.05695$ & 0.03\% & 0.03\% & 0.027 & 100.0\% & Stage-3 ($R{=}3$) \\
+Frozen DyNA-LNS (UU) & $0.20485 \pm 0.05681$ & 0.09\% & 0.09\% & 0.023 & 100.0\% & Stage-3 ($R{=}3$) \\
+\bottomrule
+\end{tabular}
+}
+\end{table}

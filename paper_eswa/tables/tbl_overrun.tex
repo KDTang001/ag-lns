@@ -1,0 +1,27 @@
+\begin{table}[htbp]
+\centering
+\caption{End-to-end return-time overrun distribution across all 12 suites due to non-preemptive Numba kernel execution. Reported COS strictly uses the last accepted feasible plan prior to \texttt{wall\_budget\_s}.}
+\label{tab:overrun}
+\footnotesize
+\begin{tabular}{l ccc}
+\toprule
+Method & Median Overrun (ms) & p95 Overrun (ms) & Max Overrun (ms) \\
+\midrule
+CMV (ESWA'26) & 0.0 & 0.0 & 0.0 \\
+DACS & 1.7 & 14.8 & 36.0 \\
+NGASP (TEVC'26) & 2.2 & 13.0 & 30.8 \\
+Classical FAB-Pointwise & 2.7 & 20.8 & 89.0 \\
+Classical FAB-DP & 8.1 & 84.6 & 323.2 \\
+Adaptive-ALNS (Full) & 5.2 & 32.9 & 269.6 \\
+Unguided A-BSRR & 19.7 & 569.2 & 1204.8 \\
+Static-Prior DyNA & 26.4 & 1016.6 & 1656.1 \\
+DyNA-Search & 16.3 & 556.2 & 720.7 \\
+Random-LNS (No-Op3) & 5.2 & 34.5 & 182.2 \\
+Heuristic-ALNS (No-Op3) & 5.2 & 40.7 & 199.2 \\
+Frozen DyNA-LNS (UU) & 5.3 & 37.8 & 331.2 \\
+Hybrid-Spec-MLP & 5.0 & 33.5 & 181.9 \\
+Hybrid-Spec-Static & 5.0 & 38.8 & 269.9 \\
+Hybrid-Spec-GNN & 5.2 & 36.9 & 324.2 \\
+\bottomrule
+\end{tabular}
+\end{table}
