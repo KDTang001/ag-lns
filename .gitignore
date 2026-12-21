@@ -35,3 +35,17 @@ Thumbs.db
 /runs/p1_journal/train_seed_*.log
 /runs/real_dem/visuals/*.gif
 /runs/real_dem/eval_*.log
+
+# Rebuilt comparisons and runner logs
+/runs/reproduced/
+/runs/**/*.log
+
+# TeX build intermediates. Keep sources, figures and compiled manuscripts.
+/paper_eswa/*.aux
+/paper_eswa/*.abs
+/paper_eswa/*.bbl
+/paper_eswa/*.blg
+/paper_eswa/*.log
+/paper_eswa/*.out
+/paper_eswa/*.synctex.gz
+/texput.log
