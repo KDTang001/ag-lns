@@ -118,178 +118,301 @@ def _arrow(ax, x0, y0, x1, y1, color="#334e68", lw=1.35, ls="-", rad=0.0,
 
 
 def build_fig0_schematic() -> None:
-    fig, ax = plt.subplots(figsize=(10.6, 5.1))
-    ax.set_xlim(0.0, 10.6)
-    ax.set_ylim(0.0, 5.1)
+    """Publication-scale (1:1 print width) mechanistic schematic of AG-LNS.
+
+    Designed at 6.48 in width to embed at 1.00x in cas-sc (\\linewidth ~ 6.52 in),
+    ensuring all printed text stays >= 7.5 pt and math subscripts >= 5.5 pt.
+    """
+    from matplotlib.patches import Arc, Circle, Ellipse, Polygon
+
+    fig, ax = plt.subplots(figsize=(6.48, 4.66))
+    fig.subplots_adjust(left=0.0, right=1.0, top=1.0, bottom=0.0)
+    ax.set_xlim(0.0, 6.48)
+    ax.set_ylim(0.0, 4.66)
     ax.axis("off")
 
-    # Background group container for the anytime main loop
-    loop_bg = FancyBboxPatch(
-        (2.42, 0.78), 6.18, 3.66,
-        boxstyle="round,pad=0.05,rounding_size=0.16",
-        facecolor="#f7f9fc", edgecolor="#627d98", linewidth=1.2,
-        linestyle="--", zorder=1,
-    )
-    ax.add_patch(loop_bg)
+    def _clean_arrow(x0: float, y0: float, x1: float, y1: float,
+                     color: str = "#1d5b8e", lw: float = 1.5, ms: float = 11.0,
+                     zorder: int = 5) -> None:
+        ax.add_patch(FancyArrowPatch(
+            (x0, y0), (x1, y1),
+            arrowstyle="-|>", mutation_scale=ms,
+            color=color, linewidth=lw, shrinkA=0, shrinkB=0, zorder=zorder,
+        ))
+
+    # =========================================================================
+    # PANEL (a): Horizon Decomposition & Exact Incremental Window Evaluation
+    # =========================================================================
     ax.text(
-        5.51, 4.30,
-        "Anytime LNS Main Loop  (while clock() < t0 + B; non-preemptive kernels)",
-        ha="center", va="center", fontsize=7.9, fontweight="bold",
-        color="#243b53", zorder=2,
+        0.06, 4.54,
+        "(a) Horizon decomposition and exact incremental window evaluation",
+        ha="left", va="center", fontsize=9.4, fontweight="bold", color="#102a43",
     )
 
-    # Top title strip
+    y_bot, y_top = 2.94, 4.36
+    h_zone = y_top - y_bot
+
+    # 1. Left zone: Unmodified prefix [0, t_a - 1]
+    left_box = FancyBboxPatch(
+        (0.06, y_bot), 1.50, h_zone,
+        boxstyle="round,pad=0.02,rounding_size=0.07",
+        facecolor="#edf4fb", edgecolor="#3b719f", linewidth=1.1, zorder=1,
+    )
+    ax.add_patch(left_box)
+    ax.text(0.81, 4.18, "Unmodified prefix", ha="center", va="center",
+            fontsize=8.5, fontweight="bold", color="#163a5f", zorder=3)
+    ax.text(0.81, 3.96, r"$t \in \{0, \dots, t_a - 1\}$", ha="center", va="center",
+            fontsize=8.0, color="#334e68", zorder=3)
+    _clean_arrow(0.18, 3.63, 1.44, 3.63, color="#1d5b8e", lw=1.6, ms=11.0)
+    ax.text(0.81, 3.43, r"Forward belief $b_t$", ha="center", va="center",
+            fontsize=8.1, fontweight="bold", color="#1d5b8e", zorder=3)
+    ax.text(0.81, 3.12, "Cached left boundary", ha="center", va="center",
+            fontsize=7.8, color="#486581", style="italic", zorder=3)
+
+    # 2. Right zone: Unmodified suffix [t_b + 1, T - 1]
+    right_box = FancyBboxPatch(
+        (4.92, y_bot), 1.50, h_zone,
+        boxstyle="round,pad=0.02,rounding_size=0.07",
+        facecolor="#e8f6f3", edgecolor="#2b7a78", linewidth=1.1, zorder=1,
+    )
+    ax.add_patch(right_box)
+    ax.text(5.67, 4.18, "Unmodified suffix", ha="center", va="center",
+            fontsize=8.5, fontweight="bold", color="#134e4a", zorder=3)
+    ax.text(5.67, 3.96, r"$t \in \{t_b + 1, \dots, T - 1\}$", ha="center", va="center",
+            fontsize=8.0, color="#334e68", zorder=3)
+    _clean_arrow(6.30, 3.63, 5.04, 3.63, color="#1b6b68", lw=1.6, ms=11.0)
+    ax.text(5.67, 3.43, r"Backward adjoint $q_t$", ha="center", va="center",
+            fontsize=8.1, fontweight="bold", color="#1b6b68", zorder=3)
+    ax.text(5.67, 3.12, "Cached right boundary", ha="center", va="center",
+            fontsize=7.8, color="#486581", style="italic", zorder=3)
+
+    # 3. Center zone: Selected modification window [t_a, t_b]
+    win_box = FancyBboxPatch(
+        (2.24, y_bot), 2.16, h_zone,
+        boxstyle="round,pad=0.02,rounding_size=0.07",
+        facecolor="#fff9ec", edgecolor="#c05621", linewidth=1.35,
+        linestyle="--", zorder=2,
+    )
+    ax.add_patch(win_box)
+    ax.text(3.32, 4.19, r"Selected window $[t_a, t_b]$", ha="center", va="center",
+            fontsize=8.6, fontweight="bold", color="#9c4221", zorder=4)
+
+    # Interior sub-steps inside [t_a, t_b]
+    sub1 = FancyBboxPatch(
+        (2.33, 3.76), 1.98, 0.28,
+        boxstyle="round,pad=0.015,rounding_size=0.04",
+        facecolor="#ffffff", edgecolor="#d9a066", linewidth=0.85, zorder=3,
+    )
+    ax.add_patch(sub1)
+    ax.text(3.32, 3.90, "Destroy & repair path / effort",
+            ha="center", va="center", fontsize=8.0, color="#1f2933", zorder=4)
+
+    sub2 = FancyBboxPatch(
+        (2.33, 3.41), 1.98, 0.27,
+        boxstyle="round,pad=0.015,rounding_size=0.04",
+        facecolor="#ffffff", edgecolor="#d9a066", linewidth=0.85, zorder=3,
+    )
+    ax.add_patch(sub2)
+    ax.text(3.32, 3.545, r"Interior sweep: $b_\tau \rightarrow$  and  $\leftarrow q_\tau$",
+            ha="center", va="center", fontsize=8.0, color="#334e68", zorder=4)
+
+    sub3 = FancyBboxPatch(
+        (2.33, 3.02), 1.98, 0.30,
+        boxstyle="round,pad=0.015,rounding_size=0.04",
+        facecolor="#fde8d0", edgecolor="#c05621", linewidth=1.0, zorder=3,
+    )
+    ax.add_patch(sub3)
+    ax.text(3.32, 3.17, r"Exact scoring $\Delta J$ on $[t_a, t_b]$",
+            ha="center", va="center", fontsize=8.2, fontweight="bold",
+            color="#9c4221", zorder=4)
+
+    # Boundary pills cleanly placed in the gaps feeding into exact local scoring
+    _clean_arrow(1.58, 3.17, 2.31, 3.17, color="#1d5b8e", lw=1.35, ms=9.5, zorder=4)
     ax.text(
-        5.3, 4.82,
-        "AG-LNS Framework: Exact Sparse Adjoint Evaluation and Turn-Constrained Multi-Neighborhood Search",
-        ha="center", va="center", fontsize=10.4, fontweight="bold", color="#102a43",
+        1.90, 3.46, r"$(b_{t_a}, J_{<t_a})$",
+        ha="center", va="center", fontsize=7.9, fontweight="bold", color="#163a5f",
+        bbox=dict(boxstyle="round,pad=0.18", fc="#ffffff", ec="#1d5b8e", lw=0.95),
+        zorder=6,
     )
+    ax.plot([1.90, 1.90], [3.18, 3.31], color="#1d5b8e", lw=0.9, zorder=4)
 
-    # Column 1: Inputs & Warmstart
-    _box(
-        ax, 0.14, 2.74, 2.08, 1.56,
-        "1. Sparse 2.5D Instance",
-        "• Markov drift M (nnz ≤ 9N)\n"
-        "• DEM zT, 3D ray-cast LoS,\n"
-        "  FoV, slant range & angle\n"
-        "• Edge-state graph G_turn\n"
-        "  d_max(e) & R_dep (Prop. 3)",
-        fc="#e8f1fa", ec="#2b5b84", tfs=7.9, align="left", bfs=6.6,
-    )
-    _box(
-        ax, 0.14, 0.88, 2.08, 1.48,
-        "2. 1-Sweep DP Warmstart",
-        "• Adjoint-guided DP init\n"
-        "• Cap: accept_dl = t0+0.15B\n"
-        "• Init survival S, beliefs b,\n"
-        "  adjoints q, prefix pref[t]\n"
-        "• Init pheromone τ (4 epochs)",
-        fc="#e6f4ea", ec="#2e7d32", tfs=7.8, align="left", bfs=6.5,
-    )
+    _clean_arrow(4.90, 3.17, 4.33, 3.17, color="#1b6b68", lw=1.35, ms=9.5, zorder=4)
+    ax.text(4.66, 3.46, r"$q_{t_b}$",
+            ha="center", va="center", fontsize=8.4, fontweight="bold", color="#134e4a",
+            bbox=dict(boxstyle="round,pad=0.20", fc="#ffffff", ec="#1b6b68", lw=0.95),
+            zorder=6)
+    ax.plot([4.66, 4.66], [3.18, 3.31], color="#1b6b68", lw=0.9, zorder=4)
 
-    # Inside Main Loop - Row top: Candidate Windows & Outer Selector
-    _box(
-        ax, 2.66, 3.06, 2.48, 1.00,
-        "3. Candidate Windows C",
-        "6 scale-invariant tiers (L_w = 12):\n"
-        "hotspot, tail, full, pair, escape;\n"
-        "cached by plan version",
-        fc="#ffffff", ec="#486581", tfs=8.3, bfs=6.9, title_h=0.30,
-    )
-    _box(
-        ax, 5.42, 3.06, 2.94, 1.00,
-        "4. Outer Selection Policy",
-        "Canonical: UU (uniform, Op3 off)\n"
-        "Controls: Random-LNS, Heuristic/Adaptive-\n"
-        "ALNS, Hybrid-PPO (MLP / Static / Dyn. GNN)",
-        fc="#fff8e1", ec="#b7791f", tfs=8.3, bfs=6.8, title_h=0.30,
-    )
-
-    # Inside Main Loop - Middle: Operators
-    _box(
-        ax, 2.66, 1.98, 1.78, 0.82,
-        "Op0: Local-FBA",
-        "Strip k in [ta, tb], RetreatQ,\n"
-        "turn-safe bridge + FBA-BSRR\n"
-        "(Alg. 1–2; 2–3 trials)",
-        fc="#e3f2fd", ec="#1565c0", tfs=8.0, bfs=6.5, title_h=0.27,
-    )
-    _box(
-        ax, 4.62, 1.98, 1.78, 0.82,
-        "Op1: Single-DP",
-        "Full-horizon edge-state\n"
-        "adjoint DP + 1–2 FBA-BSRR\n"
-        "polish sweeps",
-        fc="#e3f2fd", ec="#1565c0", tfs=8.0, bfs=6.5, title_h=0.27,
-    )
-    _box(
-        ax, 6.58, 1.98, 1.78, 0.82,
-        "Op2: Coupled-Pair*",
-        "Strip both & zero efforts,\n"
-        "random order DP/bridge +\n"
-        "joint FBA-BSRR (*optional)",
-        fc="#f3e5f5", ec="#6a1b9a", tfs=8.0, bfs=6.5, title_h=0.27,
-    )
-
-    # Inside Main Loop - Bottom: Incremental Eval & Acceptance
-    _box(
-        ax, 2.66, 0.94, 2.74, 0.78,
-        "5. Exact Local Engine (Cloned)",
-        "Thm. 1 sensitivity O(|Vk|) + Cor. 1 effort\n"
-        "EvalWindow O(L N d_M), RetreatQ (|ΔJ|<3e-15)",
-        fc="#e0f7fa", ec="#00695c", tfs=7.5, bfs=6.1, title_h=0.26,
-    )
-    _box(
-        ax, 5.66, 0.94, 2.70, 0.78,
-        "6. In-Loop Accept & Commit",
-        "Check path turns (if θ_max active), then\n"
-        "t_chk ≤ t0 + B → CommitWindow & τ update",
-        fc="#fdecea", ec="#b71c1c", tfs=7.5, bfs=6.1, title_h=0.26,
-    )
-
-    # Right Column: Post-Solve Audit & Outputs
-    _box(
-        ax, 8.86, 2.48, 1.62, 1.38,
-        "7. Post-Solve Audit",
-        "Full checker runs\n"
-        "after return:\n"
-        "• bounds & obstacles\n"
-        "• adjacency & θ_max\n"
-        "• effort budgets Qk",
-        fc="#ede7f6", ec="#4527a0", tfs=7.8, bfs=6.5, title_h=0.30,
-        align="left",
-    )
-    _box(
-        ax, 8.86, 0.94, 1.62, 1.18,
-        "8. Reported Metrics",
-        "• Strict COS_budget\n"
-        "  (accepted ≤ t0 + B)\n"
-        "• Returned latency\n"
-        "  & overrun tail\n"
-        "• 100% feasible",
-        fc="#f1f5f9", ec="#334e68", tfs=7.8, bfs=6.5, title_h=0.30,
-        align="left",
-    )
-
-    # Arrows
-    _arrow(ax, 1.17, 2.74, 1.17, 2.38)
-    _arrow(ax, 2.18, 1.62, 2.66, 3.30, rad=-0.08, label="init\nstate", lx=2.34, ly=2.55, lfs=6.2)
-    _arrow(ax, 5.14, 3.56, 5.42, 3.56)
-    # Selector to operators
-    _arrow(ax, 6.20, 3.06, 3.55, 2.82, rad=0.05)
-    _arrow(ax, 6.60, 3.06, 5.51, 2.82)
-    _arrow(ax, 7.25, 3.06, 7.47, 2.82)
-    # Operators to Exact Local Engine
-    _arrow(ax, 3.55, 1.98, 3.80, 1.74)
-    _arrow(ax, 5.51, 1.98, 4.35, 1.74)
-    _arrow(ax, 7.47, 1.98, 4.95, 1.74, rad=-0.04)
-    # Local Engine to Accept
-    _arrow(ax, 5.40, 1.33, 5.66, 1.33)
-    # Clean orthogonal feedback path underneath back to C
-    ax.plot([7.01, 7.01, 2.52, 2.52], [0.94, 0.56, 0.56, 3.56],
-            color="#486581", lw=1.15, ls="--", zorder=2)
-    _arrow(ax, 2.52, 3.56, 2.66, 3.56, color="#486581", lw=1.15, ls="--")
+    # Time axis bar beneath the 3 zones (ticks + non-overlapping labels)
+    y_axis = 2.76
+    _clean_arrow(0.08, y_axis, 6.40, y_axis, color="#486581", lw=1.0, ms=9.0, zorder=3)
+    for tx, tlbl, col in [
+        (0.14, r"$t=0$", "#334e68"),
+        (2.24, r"$t_a$", "#163a5f"),
+        (4.40, r"$t_b$", "#134e4a"),
+        (6.16, r"$T-1$", "#334e68"),
+    ]:
+        ax.plot([tx, tx], [y_axis - 0.045, y_axis + 0.045], color=col, lw=1.1, zorder=4)
+        ax.text(tx, y_axis - 0.125, tlbl, ha="center", va="center",
+                fontsize=8.0, color=col, fontweight="bold" if tx in (2.24, 4.40) else "normal")
     ax.text(
-        4.78, 0.44,
-        "Next macro-step (updated incumbent plan, refreshed (b, q, pref), updated time EMA & pheromone τ; Op3 disabled in canonical UU)",
-        ha="center", va="center", fontsize=6.9, color="#334e68", style="italic",
+        3.32, 2.48,
+        "Exterior horizon segments stay fixed; no full-horizon recomputation during scoring",
+        ha="center", va="center", fontsize=8.0, color="#486581", style="italic",
     )
 
-    # Exit loop to post-solve audit
-    _arrow(ax, 8.36, 1.50, 8.86, 3.00, color="#4527a0", lw=1.35, rad=-0.05,
-           label="deadline\nreturn", lx=8.62, ly=2.30, lfs=5.9)
-    _arrow(ax, 9.67, 2.48, 9.67, 2.14, color="#334e68", lw=1.35)
+    # Subtle divider between Panel (a) and Panel (b)
+    ax.plot([0.06, 6.42], [2.36, 2.36], color="#cbd5e1", lw=0.8, zorder=1)
 
-    # Subtle bottom footnote clarifying Op2 & deadline
+    # =========================================================================
+    # PANEL (b): Spatial Multi-UAV Trajectory Repair Before & After Update
+    # =========================================================================
     ax.text(
-        5.3, 0.14,
-        "*Op2 achieves 0/5 Holm-significant standalone ablation results (scene-dependent extension).  "
-        "Full trajectory + effort verification runs post-solve (Step 7), separate from in-loop turn check (Step 6).",
-        ha="center", va="center", fontsize=6.7, color="#52606d",
+        0.06, 2.23,
+        "(b) Multi-UAV trajectory repair before and after window update",
+        ha="left", va="center", fontsize=9.4, fontweight="bold", color="#102a43",
     )
 
-    fig.savefig(os.path.join(OUT, "fig0_framework_schematic.pdf"), bbox_inches="tight", pad_inches=0.06)
-    fig.savefig(os.path.join(OUT, "fig0_framework_schematic.png"), dpi=220, bbox_inches="tight", pad_inches=0.06)
+    def _draw_spatial_map(x0: float, y0: float, w: float, h: float, title: str, repaired: bool) -> None:
+        # Map frame
+        frame = FancyBboxPatch(
+            (x0, y0), w, h,
+            boxstyle="round,pad=0.015,rounding_size=0.05",
+            facecolor="#f9fbfd", edgecolor="#9fb3c8", linewidth=1.0, zorder=1,
+        )
+        ax.add_patch(frame)
+        ax.text(x0 + w / 2, y0 + h + 0.115, title, ha="center", va="center",
+                fontsize=8.4, fontweight="bold", color="#102a43")
+
+        # Subtle grid lines
+        for gx in np.linspace(x0 + 0.35, x0 + w - 0.35, 5):
+            ax.plot([gx, gx], [y0 + 0.02, y0 + h - 0.02], color="#e2e8f0", lw=0.55, zorder=1)
+        for gy in np.linspace(y0 + 0.28, y0 + h - 0.28, 4):
+            ax.plot([x0 + 0.02, x0 + w - 0.02], [gy, gy], color="#e2e8f0", lw=0.55, zorder=1)
+
+        # 2.5D terrain ridge contours + LoS occlusion shadow (upper-left ridge)
+        rx, ry = x0 + 0.72, y0 + 1.06
+        for rw, rh, al in [(0.74, 0.44, 0.35), (0.52, 0.30, 0.50), (0.30, 0.17, 0.65)]:
+            el = Ellipse((rx, ry), rw, rh, angle=-18, facecolor="#d6d3cd",
+                         edgecolor="#8d877c", lw=0.7, alpha=al, zorder=2)
+            ax.add_patch(el)
+        shadow = Polygon(
+            [(rx + 0.10, ry - 0.08), (rx + 0.52, ry - 0.28),
+             (rx + 0.32, ry - 0.42), (rx - 0.06, ry - 0.18)],
+            closed=True, facecolor="#94a3b8", edgecolor="#64748b",
+            lw=0.6, linestyle=":", alpha=0.35, zorder=2,
+        )
+        ax.add_patch(shadow)
+        ax.text(rx, ry, "Ridge", ha="center", va="center", fontsize=7.9,
+                color="#4a463f", fontweight="bold", zorder=3)
+
+        # High adjoint-value target hotspot (lower-right unoccluded valley)
+        hx, hy = x0 + 1.72, y0 + 0.54
+        for rad_h, al_h in [(0.44, 0.14), (0.30, 0.24), (0.17, 0.38)]:
+            ax.add_patch(Circle((hx, hy), rad_h, facecolor="#f59e0b",
+                                edgecolor="none", alpha=al_h, zorder=2))
+        ax.text(hx + 0.02, hy - 0.36, r"High $b_t \odot q_t$", ha="center", va="center",
+                fontsize=7.9, color="#9c4221", fontweight="bold", zorder=4)
+
+        # UAV 2 (other UAV, fixed path across upper-right)
+        u2_x = x0 + np.array([0.36, 0.92, 1.48, 2.02, 2.46])
+        u2_y = y0 + np.array([1.36, 1.24, 1.12, 1.18, 1.34])
+        ax.plot(u2_x, u2_y, color="#1d5b8e", lw=1.65, zorder=4)
+        ax.scatter(u2_x[1:-1], u2_y[1:-1], s=14, color="#1d5b8e", zorder=5)
+        for fx, fy in [(u2_x[2], u2_y[2]), (u2_x[3], u2_y[3])]:
+            ax.add_patch(Circle((fx, fy), 0.25, facecolor="#3b82f6",
+                                edgecolor="#1d5b8e", lw=0.65, ls=":", alpha=0.14, zorder=3))
+        ax.text(x0 + 2.26, y0 + 1.39, "UAV 2", ha="center", va="center",
+                fontsize=8.0, fontweight="bold", color="#1d5b8e", zorder=6)
+
+        # UAV 1 fixed exterior segments
+        p_pre_x = x0 + np.array([0.20, 0.52, 0.86])
+        p_pre_y = y0 + np.array([0.26, 0.38, 0.56])
+        p_post_x = x0 + np.array([2.10, 2.38, 2.54])
+        p_post_y = y0 + np.array([0.84, 0.96, 1.12])
+        ax.plot(p_pre_x, p_pre_y, color="#1f2933", lw=1.8, zorder=5)
+        ax.plot(p_post_x, p_post_y, color="#1f2933", lw=1.8, zorder=5)
+        ax.text(x0 + 0.36, y0 + 0.14, "UAV 1", ha="center", va="center",
+                fontsize=8.0, fontweight="bold", color="#1f2933", zorder=6)
+
+        # Original (destroyed) window segment [t_a, t_b]
+        p_old_x = x0 + np.array([0.86, 1.18, 1.54, 1.84, 2.10])
+        p_old_y = y0 + np.array([0.56, 0.80, 0.98, 0.96, 0.84])
+
+        if not repaired:
+            ax.plot(p_old_x, p_old_y, color="#64748b", lw=1.7, ls="--", zorder=5)
+            ax.scatter(p_old_x[1:-1], p_old_y[1:-1], s=18, facecolors="white",
+                       edgecolors="#64748b", lw=1.1, zorder=6)
+            ax.text(x0 + 1.48, y0 + 0.78, "Destroyed", ha="center", va="center",
+                    fontsize=7.9, color="#475569", style="italic",
+                    bbox=dict(boxstyle="round,pad=0.10", fc="white", ec="none", alpha=0.82),
+                    zorder=6)
+        else:
+            ax.plot(p_old_x, p_old_y, color="#94a3b8", lw=1.2, ls="--", alpha=0.55, zorder=4)
+            p_new_x = x0 + np.array([0.86, 1.24, 1.66, 1.94, 2.10])
+            p_new_y = y0 + np.array([0.56, 0.49, 0.55, 0.67, 0.84])
+            ax.plot(p_new_x, p_new_y, color="#c0392b", lw=2.0, zorder=6)
+            ax.scatter(p_new_x[1:-1], p_new_y[1:-1], s=18, color="#c0392b", zorder=7)
+            ax.add_patch(Circle((p_new_x[2], p_new_y[2]), 0.25, facecolor="#ef4444",
+                                edgecolor="#c0392b", lw=0.7, ls=":", alpha=0.16, zorder=3))
+            # Heading turn angle bound illustration at p_new[2]
+            ax.plot([p_new_x[1], p_new_x[2] + 0.28], [p_new_y[1], p_new_y[2] + 0.04],
+                    color="#c0392b", lw=0.85, ls=":", alpha=0.85, zorder=6)
+            arc = Arc((p_new_x[2], p_new_y[2]), 0.30, 0.30, angle=0,
+                      theta1=8, theta2=25, color="#c0392b", lw=1.15, zorder=7)
+            ax.add_patch(arc)
+            ax.text(p_new_x[2] - 0.04, p_new_y[2] + 0.30, r"$\theta \leq \theta_{\max}$",
+                    ha="center", va="center", fontsize=8.0, color="#c0392b",
+                    fontweight="bold",
+                    bbox=dict(boxstyle="round,pad=0.06", fc="white", ec="none", alpha=0.82),
+                    zorder=7)
+
+        # Fixed boundary anchors p_{1,t_a} and p_{1,t_b}
+        ax.scatter([p_pre_x[-1], p_post_x[0]], [p_pre_y[-1], p_post_y[0]],
+                   s=28, color="#102a43", edgecolor="white", lw=0.8, zorder=8)
+        ax.text(p_pre_x[-1] - 0.16, p_pre_y[-1] + 0.15, r"$p_{1,t_a}$",
+                ha="center", va="center", fontsize=8.1, fontweight="bold",
+                color="#102a43",
+                bbox=dict(boxstyle="round,pad=0.06", fc="white", ec="none", alpha=0.82),
+                zorder=8)
+        ax.text(p_post_x[0] + 0.26, p_post_y[0] - 0.15, r"$p_{1,t_b}$",
+                ha="center", va="center", fontsize=8.1, fontweight="bold",
+                color="#102a43",
+                bbox=dict(boxstyle="round,pad=0.06", fc="white", ec="none", alpha=0.82),
+                zorder=8)
+
+    _draw_spatial_map(0.06, 0.38, 2.64, 1.54, r"Before repair (incumbent plan)", repaired=False)
+    _draw_spatial_map(3.78, 0.38, 2.64, 1.54, r"After repair (updated $[t_a, t_b]$)", repaired=True)
+
+    # Center bridge arrow between before/after maps
+    _clean_arrow(2.82, 1.15, 3.66, 1.15, color="#c05621", lw=2.0, ms=13.5, zorder=6)
+    ax.text(3.24, 1.44, "Adjoint-guided\nrepair", ha="center", va="center",
+            fontsize=8.2, fontweight="bold", color="#102a43", linespacing=1.18)
+    ax.text(3.24, 0.91, r"Exact $\Delta J$", ha="center", va="center",
+            fontsize=8.2, fontweight="bold", color="#9c4221")
+
+    # Compact bottom legend bar with clean spacing (all >= 8.0 pt)
+    y_leg = 0.14
+    leg_items = [
+        (0.08, "line", "#1f2933", "-", "Fixed segments"),
+        (1.48, "line", "#64748b", "--", "Destroyed window"),
+        (3.04, "line", "#c0392b", "-", "Repaired path"),
+        (4.28, "line", "#1d5b8e", "-", "Other UAV"),
+        (5.32, "patch", "#94a3b8", ":", "LoS shadow"),
+    ]
+    for lx, kind, col, ls, txt in leg_items:
+        if kind == "line":
+            ax.plot([lx, lx + 0.22], [y_leg, y_leg], color=col, lw=1.8, ls=ls, zorder=4)
+        else:
+            ax.add_patch(FancyBboxPatch(
+                (lx, y_leg - 0.05), 0.20, 0.10,
+                boxstyle="round,pad=0.01,rounding_size=0.02",
+                facecolor=col, edgecolor="#64748b", lw=0.6, ls=ls, alpha=0.40, zorder=4,
+            ))
+        ax.text(lx + 0.27, y_leg, txt, ha="left", va="center", fontsize=8.0, color="#334e68")
+
+    fig.savefig(os.path.join(OUT, "fig0_framework_schematic.pdf"))
+    fig.savefig(os.path.join(OUT, "fig0_framework_schematic.png"), dpi=240)
     plt.close(fig)
     print("wrote fig0_framework_schematic")
 

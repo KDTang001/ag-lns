@@ -65,7 +65,56 @@ When a neighborhood move modifies a contiguous multi-step window $[t_a, t_b]$ ra
 \subsection{Incremental evaluation of trajectory modifications}
 \label{sec:inc_eval}
 
-% Pending approval of Section 4.1 before drafting Section 4.2.
+\rev{Consider a candidate modification that alters survival factors only inside an inclusive time window $[t_a, t_b] \subseteq \{0,\dots,T-1\}$ of length $L := t_b - t_a + 1$, so that $\tilde{S}_t = S_t$ for all $t < t_a$ and $t > t_b$. Evaluating $\tilde{S}$ by re-running the forward recursion~\eqref{eq:forward} across the entire horizon requires $O(T N d_M)$ operations even when $L \ll T$. Instead, \textsc{AG-LNS} reuses three cached boundary quantities maintained for the incumbent plan $S$: the window-entry belief $b_{t_a}$, the cumulative pre-window discounted detection return}
+{\color{red}
+\begin{equation}
+J_{<t_a}(S) := \sum_{t=0}^{t_a - 1} c_t\,\one^\top\!\big((\one - S_t) \had b_t\big) \qquad \big(J_{<0}(S) := 0\big),
+\label{eq:prefix_return}
+\end{equation}
+and the window-exit backward adjoint $q_{t_b}$ from~\eqref{eq:adjoint_general}. Because $\tilde{S}_t = S_t$ for all $t < t_a$, both the entry belief $\tilde{b}_{t_a} = b_{t_a}$ and the prefix return $J_{<t_a}(\tilde{S}) = J_{<t_a}(S)$ remain unchanged. Similarly, because $\tilde{S}_t = S_t$ for all $t > t_b$, the exit future-return vector $\tilde{g}_{t_b} = g_{t_b}$ and exit adjoint $\tilde{q}_{t_b} = q_{t_b} = c_{t_b}\one - g_{t_b}$ remain invariant.
+
+Initializing $\tilde{b}_{t_a} = b_{t_a}$ and propagating~\eqref{eq:forward} forward solely within the window ($\tilde{b}_{t+1} = M(\tilde{S}_t \had \tilde{b}_t)$ for $t = t_a,\dots,t_b - 1$) yields the exact global objective of the modified plan without touching any exterior step:
+\begin{equation}
+J(\tilde{S}) = J_{<t_a}(S) + \sum_{t=t_a}^{t_b} c_t\,\one^\top\!\big((\one - \tilde{S}_t) \had \tilde{b}_t\big) + \big(c_{t_b}\one - q_{t_b}\big)^\top\!\big(\tilde{S}_{t_b} \had \tilde{b}_{t_b}\big).
+\label{eq:inc_window_general}
+\end{equation}
+The final term accounts for all detections beyond the modified window by weighting the surviving target distribution at its exit with the expected future detection reward. In the undiscounted case ($\gamma = 1$, $c_t \equiv 1$), column stochasticity $M^\top\one = \one$ telescopes the prefix and window sums so that~\eqref{eq:inc_window_general} simplifies to a single inner product at the right boundary:
+\begin{equation}
+J(\tilde{S}) = 1 - \langle \tilde{S}_{t_b} \had \tilde{b}_{t_b},\, q_{t_b} \rangle.
+\label{eq:inc_window_undiscounted}
+\end{equation}
+Given a modified window state, scoring the candidate via~\eqref{eq:inc_window_general} or~\eqref{eq:inc_window_undiscounted} requires only $L - 1$ forward sparse matrix--vector multiplications with $M$ and no backward pass, reducing exact window scoring from $O(T N d_M)$ to $O(L N d_M)$ operations (Algorithm~\ref{alg:inc}).
+
+\begin{algorithm}[t]
+\caption{\rev{Exact Incremental Window Scoring and Interior Adjoint Refresh}}
+\label{alg:inc}
+\begin{algorithmic}[1]
+\Require{\rev{Modified $\tilde{S}$ on $[t_a, t_b]$, cached $(b_{t_a}, J_{<t_a}, q_{t_b})$, sparse $M, M^\top$, weights $(c_t)$, discount $\gamma$}}
+\Ensure{\rev{Exact $J(\tilde{S})$ (\textsc{EvalWindow}); in-place $\tilde{q}_{t_a},\dots,\tilde{q}_{t_b-1}$ (\textsc{RefreshInteriorAdjoint})}}
+\State \rev{\textbf{Procedure} \textsc{EvalWindow}$(\tilde{S}, t_a, t_b)$:} \Comment{\rev{$O(L N d_M)$ forward scoring, no backward pass}}
+\State \rev{$\tilde{b}_{t_a} \gets b_{t_a}$}
+\For{\rev{$t = t_a$ to $t_b - 1$}}
+  \State \rev{$\tilde{b}_{t+1} \gets M(\tilde{S}_t \had \tilde{b}_t)$}
+\EndFor
+\If{\rev{$\gamma = 1$}}
+  \State \rev{\Return $1 - \langle \tilde{S}_{t_b} \had \tilde{b}_{t_b},\, q_{t_b} \rangle$}
+\Else
+  \State \rev{\Return $J_{<t_a} + \sum_{t=t_a}^{t_b} c_t\,\one^\top\!((\one - \tilde{S}_t) \had \tilde{b}_t) + (c_{t_b}\one - q_{t_b})^\top(\tilde{S}_{t_b} \had \tilde{b}_{t_b})$}
+\EndIf
+\Statex
+\State \rev{\textbf{Procedure} \textsc{RefreshInteriorAdjoint}$(\tilde{S}, t_a, t_b)$:} \Comment{\rev{$O(L N d_M)$ backward refresh for local repair}}
+\State \rev{$\tilde{q}_{t_b} \gets q_{t_b}$}
+\For{\rev{$t = t_b$ down to $t_a + 1$}}
+  \State \rev{$\tilde{q}_{t-1} \gets (c_{t-1} - c_t)\one + M^\top(\tilde{S}_t \had \tilde{q}_t)$} \Comment{\rev{equals $M^\top(\tilde{S}_t \had \tilde{q}_t)$ if $\gamma = 1$}}
+\EndFor
+\State \rev{\Return updated interior adjoint cache $(\tilde{q}_{t_a},\dots,\tilde{q}_{t_b-1})$}
+\end{algorithmic}
+\end{algorithm}
+
+Although candidate scoring needs only forward propagation, sequential local repair within $[t_a, t_b]$ requires an additional backward refresh step. Once a perturbation or an earlier repair sweep modifies survival factors inside $(t_a, t_b]$, the incumbent interior adjoints $q_t$ ($t_a \le t < t_b$) may become outdated because they still reflect pre-perturbation decisions at later window steps. Since $q_{t_b}$ remains valid whenever exterior decisions for $t > t_b$ are fixed, combining~\eqref{eq:adjoint_general} with column stochasticity $M^\top\one = \one$ yields the unified backward recurrence $\tilde{q}_{t-1} = (c_{t-1} - c_t)\one + M^\top(\tilde{S}_t \had \tilde{q}_t)$ for $t = t_b,\dots,t_a + 1$, restoring exact interior adjoints in $L - 1$ sparse transpose multiplications ($O(L N d_M)$, Algorithm~\ref{alg:inc}). When inner local repair sweeps optimize single-step decisions using synchronized $(\tilde{b}_t, \tilde{q}_t)$ and current leave-one-out survival factors $\tilde{S}_{-k,t}$—updating $\tilde{S}_t$ after each agent update, propagating $\tilde{b}_{t+1}$ after each step in a forward pass, and retreating $\tilde{q}_{t-1}$ in a backward pass—accepting a single-step change only if $G_{k,t}(\tilde{p}_{k,t},\tilde{e}_{k,t}) \ge G_{k,t}(p_{k,t},e_{k,t})$ guarantees by~\eqref{eq:delta_step} that the global objective $J$ never decreases. With stale adjoints, the estimated local gain may deviate from the true global objective change, potentially leading to detrimental updates. This monotonicity guarantee applies strictly to state-synchronized inner local repair sweeps; the outer neighborhood acceptance mechanism is specified in Section~\ref{sec:lns_algo}.
+
+Separating local scoring from horizon-wide cache maintenance clarifies the computational boundaries of the method. For a given modified window state, \textsc{EvalWindow} scores the candidate and \textsc{RefreshInteriorAdjoint} refreshes interior adjoints in $O(L N d_M)$ time each. Full $O(T N d_M)$ cache synchronization—propagating forward beliefs and prefix sums from $t_a$ to $T - 1$ and retreating backward adjoints from $t_b$ to $0$—is executed only when a candidate move is accepted, leaving the incumbent cache untouched otherwise. A complete neighborhood operator call additionally includes candidate construction, feasibility checks, and, in our current implementation, full-horizon state cloning ($O(T N)$ array copy before modification); complete per-operator complexities are summarized in Section~\ref{sec:lns_algo}. Formal proofs of~\eqref{eq:inc_window_general}--\eqref{eq:inc_window_undiscounted} and synchronized inner-repair monotonicity are provided in Appendix~\ref{app:theory_proofs}.
+}%
 
 \subsection{Adjoint-guided large neighborhood search}
 \label{sec:lns_algo}
