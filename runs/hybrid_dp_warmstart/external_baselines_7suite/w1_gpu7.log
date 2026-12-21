@@ -1,0 +1,4 @@
+[Ext7 g=7] ZeroShot_100x100_8s done in 1051.9s -> /home/cy/dyna_search_hybrid_dp/runs/hybrid_dp_warmstart/external_baselines_7suite/ext7_ZeroShot_100x100_8s.json
+[Ext7 g=7] Smooth64_5s done in 789.1s -> /home/cy/dyna_search_hybrid_dp/runs/hybrid_dp_warmstart/external_baselines_7suite/ext7_Smooth64_5s.json
+[Ext7 g=7] Vortex25_2s done in 523.1s -> /home/cy/dyna_search_hybrid_dp/runs/hybrid_dp_warmstart/external_baselines_7suite/ext7_Vortex25_2s.json
+[Ext7 g=7] DEM25_2s done in 523.0s -> /home/cy/dyna_search_hybrid_dp/runs/hybrid_dp_warmstart/external_baselines_7suite/ext7_DEM25_2s.json

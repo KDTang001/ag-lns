@@ -1,0 +1,3 @@
+[Ext7 g=6] Fresh_100x100_8s done in 1578.4s -> /home/cy/dyna_search_hybrid_dp/runs/hybrid_dp_warmstart/external_baselines_7suite/ext7_Fresh_100x100_8s.json
+[Ext7 g=6] Real-A_2s done in 392.9s -> /home/cy/dyna_search_hybrid_dp/runs/hybrid_dp_warmstart/external_baselines_7suite/ext7_Real-A_2s.json
+[Ext7 g=6] Real-C_2s done in 393.6s -> /home/cy/dyna_search_hybrid_dp/runs/hybrid_dp_warmstart/external_baselines_7suite/ext7_Real-C_2s.json
