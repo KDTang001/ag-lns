@@ -1,123 +1,73 @@
-\section{Turn-Constrained Adjoint-Guided Multi-Neighborhood Search}
+\section{Proposed method}
 \label{sec:algorithm}
 
+To evaluate and refine cooperative trajectories without repeatedly propagating the full horizon, \textsc{DyNA-LNS} combines forward--backward adjoint sensitivities with turn-constrained large neighborhood search. The solver summarizes unmodified horizon segments through window boundary states, enabling exact local scoring of candidate trajectory edits. Guided by the resulting adjoint sensitivities, it jointly optimizes multi-UAV paths and sensing effort allocations across iterative destroy--repair cycles. Fig.~\ref{fig:framework} illustrates the core mechanism of the proposed method.
+
 \begin{figure}[pos=htbp]
-  \centering
-  \includegraphics[width=0.98\linewidth]{figures/fig0_framework_schematic.pdf}
-  \caption{Overall DyNA-LNS architecture. Precomputed sparse 2.5D visibility tables and finite-horizon turn-survival sets feed a $15\%$-budget adjoint-DP warmstart and an anytime destroy-and-rebuild loop powered by exact incremental window evaluation and backward adjoint retreat. In-loop acceptance checks trajectory turns (when $\theta_{\max}$ is active) followed by a post-check deadline comparison; full trajectory-and-effort auditing runs independently after termination.}
-  \label{fig:framework}
+\centering
+\includegraphics[width=\linewidth]{figures/fig1_framework_mechanism.pdf}
+\caption{Overview of DyNA-LNS. The upper panel illustrates the iterative large neighborhood search loop under a fixed time budget. (a) Local trajectory repair on a \texttt{Real-A} 2.5D terrain instance ($[t_a, t_b] = [6, 13]$, $\theta_{\max} = 60^\circ$), showing two of the three UAVs (the displayed UAV~2 trajectory remains unchanged while sensing effort allocations adjust across the window) and sensing footprints at $t^* = 7$; hatched cells denote coverage available only under the flat-terrain model. (b) Exact evaluation of $[t_a, t_b]$ using cached boundary states, followed by interior adjoint refresh for local repair and cache synchronization upon acceptance.}
+\label{fig:framework}
 \end{figure}
 
-\subsection{Strict Bounded-Turn Horizon Pruning and Dead-End-Free Rollback}
-When a heading-turn limit $\theta_{\max}$ is active, consecutive transitions $u \to v \to w$ must satisfy non-stalling ($v \ne u$, $w \ne v$) and $\frac{(v-u)\cdot(w-v)}{\|v-u\|\,\|w-v\|} \ge \cos(\theta_{\max}) - 10^{-6}$. Rather than relaxing $\theta_{\max}$ when an agent enters a corner or dead-end, we enforce feasibility strictly over the finite-horizon edge-state graph.
+\subsection{Adjoint-guided local optimization}
+\label{sec:local_opt}
 
-\begin{proposition}[Necessary and Sufficient Bounded-Turn Survival]
-\label{prop:turn}
-Let $\mathcal{G}_{\mathrm{turn},k}$ be the directed graph whose nodes are non-stalling accessible edges $e=(u \to v) \in E_{A,k}$ and whose arcs connect $(u \to v) \to (v \to w)$ whenever the turn is feasible. Define $d_{\max}(e) \in \Z_{\ge 0} \cup \{\infty\}$ as the length of the longest directed walk in $\mathcal{G}_{\mathrm{turn},k}$ starting at $e$ (with $\infty$ if $e$ can reach a directed cycle). Then transitioning along $e=(p_{t-1}\to p_t)$ at step $t$ admits a feasible continuation to $T-1$ if and only if $d_{\max}(e) \ge (T-1)-t$ (and, when a terminal depot $d_k$ is imposed, $(p_{t-1},p_t)$ lies in the backward turn-reachable layer $\mathcal{R}_{\mathrm{dep},k}[(T-1)-t]$ seeded from $\{(u,d_k)\}$).
-\end{proposition}
-\begin{proof}
-Under the second-order heading constraint, feasible continuations from step $t$ depend solely on the directed edge state $(p_{t-1}, p_t)$ and remaining step count $r = (T-1)-t$. Hence a feasible path of $r$ additional edges exists if and only if $\mathcal{G}_{\mathrm{turn},k}$ contains a walk of length $r$ starting from $e$, which holds iff $d_{\max}(e) \ge r$. For fixed depot $d_k$, reverse breadth-first layering over $\mathcal{G}_{\mathrm{turn},k}$ from $\{(u,d_k)\}$ enumerates exactly those edge states capable of reaching $d_k$ in $r$ feasible steps.
-\end{proof}
+For a given feasible search plan, the pre-search belief $b_t$ in~\eqref{eq:forward} depends solely on actions prior to step $t$. Similarly, let $g_t(r)$ denote the expected discounted future detection reward for a target in cell $r$ that survives step $t$; it depends solely on the subsequent survival sequence $(S_{t+1},\dots,S_{T-1})$. Backward recursion from $g_{T-1} = \mathbf{0}$ yields
+\begin{equation}
+g_{t-1} = M^\top\!\big(c_t(\one - S_t) + S_t \had g_t\big) \quad (1 \le t \le T-1), \qquad
+q_t = c_t\one - g_t \quad (0 \le t \le T-1),
+\label{eq:adjoint_general}
+\end{equation}
+where $q_t(r) = c_t - g_t(r)$ is the adjoint marginal detection value of unit target mass at $(t,r)$, equal to the immediate detection reward $c_t$ minus the expected future detection reward $g_t(r)$. In the undiscounted case ($\gamma = 1$, $c_t \equiv 1$), column stochasticity $M^\top\one = \one$ eliminates $g_t$ and reduces~\eqref{eq:adjoint_general} to the forward--backward recursion of \citet{Washburn1983FAB},
+\begin{equation}
+q_{T-1} = \one, \qquad q_{t-1} = M^\top(S_t \had q_t) \quad (1 \le t \le T-1),
+\label{eq:adjoint_undiscounted}
+\end{equation}
+under which $q_t(r)$ equals the conditional probability of escaping all subsequent searches $\{t+1,\dots,T-1\}$ given $X_t = r$ and non-detection through step $t$. For any feasible survival sequence and $\gamma \in (0,1]$, $0 \le g_t(r) < c_t$ and $0 < q_t(r) \le c_t$ hold everywhere, and sparse propagation with $M^\top$ computes $(q_0,\dots,q_{T-1})$ in $O(T N d_M)$ operations.
 
-Similarly, for local bridge perturbation over $[t_a, t_b]$ anchored at $(p_{t_b}, p_{t_b+1})$, exact bounded backward turn-reachability layers $\mathcal{R}_{\mathrm{br}}[r]$ ensure every sampled transition can legally rejoin the anchor without relaxing $\theta_{\max}$. If any rollout branch hits an empty mask, depth-first rollback unwinds step by step. During the anytime search loop, candidate acceptance checks trajectory feasibility (cell bounds, obstacles, adjacency, and heading turns) whenever $\theta_{\max}$ is active, prior to reading the acceptance timestamp; an independent full trajectory-and-effort feasibility audit runs post-solve on every returned plan (Section~\ref{sec:setup}).
+Splitting the global objective~\eqref{eq:cos} at step $t$ isolates the effect of a single-step change. Under the forward recursion~\eqref{eq:forward}, total expected discounted detections after step $t$ satisfy
+\[
+\sum_{\tau=t+1}^{T-1} c_\tau\,\one^\top\!\big((\one - S_\tau)\had b_\tau\big) = g_t^\top(S_t \had b_t).
+\]
+When only step $t$'s survival factor changes to $\tilde{S}_t$ while all other decisions remain fixed, the pre-step prefix sum cancels and both $b_t$ and $g_t$ remain unchanged. Combining the resulting changes in immediate and subsequent detections via $q_t = c_t\one - g_t$ yields the exact global objective increment
+\begin{equation}
+\Delta J_{k,t} = \langle b_t \had q_t,\, S_t - \tilde{S}_t \rangle.
+\label{eq:step_inner}
+\end{equation}
+In multi-UAV search, overlapping fields of view couple concurrent observations across platforms. Combining $b_t \had q_t$ with the joint non-detection probability of the remaining UAVs, $S_{-k,t}$, defines agent $k$'s effective step-$t$ target-value field $\phi_{-k,t} := b_t \had q_t \had S_{-k,t}$. Because $S_{-k,t}(r)$ decays exponentially with other UAVs' sensing effort on cell $r$, overlapping coverage reduces the marginal detection gain of additional observation without precluding co-observation when target probability and adjoint value remain sufficiently high. Substituting~\eqref{eq:survival} into~\eqref{eq:step_inner} and restricting to the effective visible set defines the sparse local gain for candidate cell $p \in \mathcal{R}\setminus\mathcal{O}$ and effort allocation $e \in \mathcal{E}_k(p)$,
+\begin{equation}
+G_{k,t}(p,e) := \sum_{r \in V_k(p)} \phi_{-k,t}(r)\Big(1 - \exp\!\big(-W_k(p,r)\,e(r)\big)\Big),
+\label{eq:local_gain}
+\end{equation}
+under which replacing $(p_{k,t},e_{k,t})$ with $(\tilde{p}_{k,t},\tilde{e}_{k,t})$ alters the global objective by
+\begin{equation}
+\Delta J_{k,t} = G_{k,t}(\tilde{p}_{k,t},\tilde{e}_{k,t}) - G_{k,t}(p_{k,t},e_{k,t}).
+\label{eq:delta_step}
+\end{equation}
+Given cached $(b_t, q_t, S_{-k,t})$, comparing two candidate decisions accesses only their respective visible sets in $O(|V_k(p_{k,t})| + |V_k(\tilde{p}_{k,t})|)$ operations, avoiding $O(N)$ full-grid assembly or full-horizon propagation; motion reachability and the heading-turn constraint~\eqref{eq:turn_limit} are enforced separately when restricting candidate cells $\tilde{p}_{k,t}$.
 
-\subsection{Decoupled Multi-Neighborhood Operator Library}
-To separate mathematical subproblem optimization from outer selection, we build a scale-invariant candidate-window set $\mathcal{C}$ for incumbent $\mathbf{x}_{\mathrm{cur}}$ using residual-weighted inter-agent FoV conflict scores and accessible residual gaps computed from $\phi_{\mathrm{res}} = b \had S \had q$. Windows span six tiers independent of $N$ and $K$: single-agent hotspot ($L_w=12$), single-agent tail, single-agent full horizon, coupled-pair window, coupled-pair full horizon (top three conflicting pairs), and global fleet escape. All operators operate on cloned buffers and allocate effort exactly via Corollary~\ref{cor:effort}:
-\begin{itemize}
-  \item \textbf{\texttt{Op0} (Local-FBA)}: Strips agent $k$'s contribution on $(t_a, t_b]$ (or tail), retreats $q$ backward from $t_b$ via Theorem~\ref{thm:inc_window}(2), samples a turn-feasible bridge or tail weighted by time-stratified sparse pheromones $\tau$ ($G=4$ epochs, $O(G|E_A|)$ memory) and FoV adjoint lookahead, runs $S_{\max}=2$ sweeps of \texttt{FBA-BSRR} (Algorithm~\ref{alg:fba}), and scores exact global $\COS$ incrementally (Algorithm~\ref{alg:inc}). Performs 2--3 trials (by temperature tier $\tau_{\mathrm{tier}}\in\{0.25, 0.60, 1.25\}$) with $\pm 2$-step jitter on hotspots.
-  \item \textbf{\texttt{Op1} (Single-DP)}: Executes a full-horizon single-agent turn-feasible dynamic program over directed edge states maximizing adjoint-weighted step rewards (adding diversity bias when $\tau_{\mathrm{tier}}\ge 1$), followed by 1--2 \texttt{FBA-BSRR} polish sweeps.
-  \item \textbf{\texttt{Op2} (Coupled-Pair, optional extension)}: Simultaneously strips \emph{both} agents $(k_1,k_2)$ and zeroes \emph{both} effort tensors before rebuilding (preventing double subtraction inside single-agent DP passes), randomizes rebuild order $(k_1{\to}k_2)$ vs.\ $(k_2{\to}k_1)$ with probability $0.5$, rebuilds sequentially via coupled DP or bridge rollout, and polishes jointly with \texttt{FBA-BSRR}. As shown in Section~\ref{sec:results}, \texttt{Op2} fails standalone Holm significance across all five ablation suites ($0/5$) and is positioned strictly as an optional scene-dependent extension.
-  \item \textbf{\texttt{Op3} (Global Escape, disabled in canonical solver)}: Pheromone diversification with joint soft rollout and alternating DP. Disabled in the frozen canonical solver because Stage-2 ablations showed degraded mean scores on $4/5$ suites under short budgets.
-\end{itemize}
+Once a candidate cell $p$ and all remaining decisions $(p_{j,\tau}, e_{j,\tau})_{(j,\tau)\neq(k,t)}$ are fixed,~\eqref{eq:local_gain}--\eqref{eq:delta_step} reduce global effort optimization over $e \in \mathcal{E}_k(p)$ to maximizing the separable concave gain $G_{k,t}(p,e)$. Only cells in the active subset $\mathcal{A}_{k,t}(p) := \{r \in V_k(p) : \phi_{-k,t}(r) > 0\}$ (of size $n_a := |\mathcal{A}_{k,t}(p)|$) can contribute positive gain: when $n_a = 0$, the zero allocation $e^* = \mathbf{0}$ is optimal; when $n_a > 0$, every optimal allocation assigns zero effort outside $\mathcal{A}_{k,t}(p)$ and exhausts the budget $Q_k$. For discrete scan allocation ($\mathcal{D} = \Z_{\ge 0}$, $Q_k \in \Z_{>0}$) with $n_a > 0$, adding one scan unit to an active cell $r$ already receiving $m \in \Z_{\ge 0}$ scans increases the global objective by
+\begin{equation}
+\delta_r(m) := \phi_{-k,t}(r)\,e^{-W_k(p,r)m}\big(1 - e^{-W_k(p,r)}\big).
+\label{eq:disc_marginal}
+\end{equation}
+Because $\delta_r(m)$ is strictly positive and strictly decreasing in $m$, greedily assigning the $Q_k$ scan units one by one to an active cell maximizing $\delta_r(e(r))$ produces a globally optimal allocation for this fixed-cell single-step subproblem (multiple optimal allocations may exist when marginal gains tie). A linear scan over the visible cells is performed for each allocated unit, yielding a total worst-case complexity of $O(Q_k |V_k(p)|)$. For continuously divisible effort ($\mathcal{D} = \R_{\ge 0}$, $Q_k > 0$) with $n_a > 0$, strict concavity of $G_{k,t}(p,\cdot)$ on the active budget simplex yields a unique global maximizer via the Karush--Kuhn--Tucker (KKT) logarithmic water-filling rule
+\begin{equation}
+e^*(r) = \max\!\left(0,\, \frac{1}{W_k(p,r)}\ln\frac{a_r}{\mu}\right) \quad \forall r \in \mathcal{A}_{k,t}(p), \qquad
+e^*(r) = 0 \quad \forall r \notin \mathcal{A}_{k,t}(p),
+\label{eq:kkt_waterfill}
+\end{equation}
+where $a_r := \phi_{-k,t}(r)\,W_k(p,r)$ and $\mu > 0$ enforces $\sum_{r\in\mathcal{A}_{k,t}(p)} e^*(r) = Q_k$ in closed form without iterative root finding in $O(|V_k(p)| + n_a \log(1 + n_a))$ time. Detailed derivations and optimality proofs are provided in Appendix~\ref{app:theory_proofs}.
 
-\subsection{Outer Selection Policies and Consistency Control}
-All LNS controllers share identical 1-sweep adjoint-DP warmstart (capped at $15\%$ of the wall-clock budget via an independent acceptance deadline with post-solve timing checks), candidate windows $\mathcal{C}$, operators \texttt{Op0}--\texttt{Op2}, in-loop trajectory checking, and strict-improvement acceptance ($\text{cand}.\COS > \text{best}.\COS + 10^{-12}$, zero-exploration setting):
-\begin{enumerate}
-  \item \textbf{Canonical \textsc{DyNA-LNS} (\UU{})}: Draws uniformly over valid operators $\{\texttt{Op0},\texttt{Op1},\texttt{Op2}\}$, valid target windows, and temperature tiers $\{0,1,2\}$ using matched uniform quantiles for common-random-number (CRN) ablations. It requires \emph{no learned or adaptive selection weights}, although the underlying solver retains fixed settings ($15\%$ warmstart cap, $L_w=12$, three temperature tiers, $S_{\max}=2$, $G=4$ pheromone epochs).
-  \item \textbf{\texttt{Random-LNS (No-Op3)} (consistency control)}: Draws from the \emph{exact same} uniform joint distribution over $(\mathrm{op}, w, \tau_{\mathrm{tier}})$ by construction of its sampling rule (differing only in PRNG draw calls). It serves solely as an implementation-consistency control, not a separate algorithm.
-  \item \textbf{\texttt{Heuristic-ALNS} and \texttt{Adaptive-ALNS (Full)}}: Fixed stagnation-gated heuristic (Op3 disabled) and full \citet{RopkePisinger2006ALNS} segmented roulette-wheel adaptation (segment length $8$, reaction $\rho=0.2$, scores $(10,5,1,0)$, minimum probability $0.03$, Op3 enabled in \texttt{Full}).
-  \item \textbf{Stagnation-Triggered Hybrid Neural Controllers (\texttt{Hybrid-Spec-\{MLP, Static, GNN\}})}: To reduce per-step GNN overhead, \texttt{Adaptive-ALNS} handles routine steps and invokes a learned actor--critic policy (no-graph MLP, static-$H_0$ GNN, or dynamically refreshed sparse GNN) after two consecutive non-improving steps with a two-step cooldown, trained via chunked Semi-MDP PPO \citep{Schulman2017PPO} (Appendix~\ref{app:hybrid_ppo}).
-\end{enumerate}
+When a neighborhood move modifies a contiguous multi-step window $[t_a, t_b]$ rather than a single step, earlier revisions can alter subsequent forward beliefs $b_\tau$ ($\tau > t_a$) through~\eqref{eq:forward}, whereas later revisions can alter preceding backward adjoints $q_\tau$ ($\tau < t_b$) through~\eqref{eq:adjoint_general}. Consequently, the global impact of a multi-step modification generally cannot be obtained by summing single-step gains evaluated under the incumbent plan. Nevertheless, whenever decisions outside $[t_a, t_b]$ remain fixed, the window-entry belief $b_{t_a}$, the pre-window cumulative return $J_{<t_a}$, and the window-exit adjoint $q_{t_b}$ remain invariant, enabling exact incremental evaluation within the modified window.
 
-\subsection{Algorithms and Asymptotic Complexity}
+\subsection{Incremental evaluation of trajectory modifications}
+\label{sec:inc_eval}
 
-\begin{algorithm}[htbp]
-\caption{Exact Incremental Window Evaluation, Retreat, and Commit}
-\label{alg:inc}
-\footnotesize
-\begin{algorithmic}[1]
-\Require Instance $(M, M^\top, \{c_t\}, \gamma)$, state $(S, b, q)$, prefix cache $\mathrm{pref}[0..T]$, dirty window $[t_a, t_b]$
-\Function{EvalWindow}{$S', b, q, \mathrm{pref}, t_a, t_b$}
-  \State $b'_{t_a} \gets b_{t_a}$
-  \For{$\tau = t_a$ \textbf{to} $t_b - 1$}
-    $b'_{\tau+1} \gets M(S'_\tau \had b'_\tau)$
-  \EndFor
-  \If{$\gamma = 1$} \Return $1 - (S'_{t_b} \had b'_{t_b})^\top q_{t_b}$
-  \Else \Return $\mathrm{pref}[t_a] + \sum_{\tau=t_a}^{t_b} c_\tau(\one - S'_\tau)^\top b'_\tau + (S'_{t_b}\had b'_{t_b})^\top(c_{t_b}\one - q_{t_b})$
-  \EndIf
-\EndFunction
-\Procedure{RetreatQ}{$S', q, t_a, t_b$}
-  \For{$\tau = t_b$ \textbf{downto} $t_a + 1$}
-    update $q_{\tau-1}$ from $(S'_\tau, q_\tau)$ via \eqref{eq:backward}
-  \EndFor
-\EndProcedure
-\Procedure{CommitWindow}{$S', b, q, \mathrm{pref}, t_a, t_b$}
-  \State Propagate $b_{\tau+1} \gets M(S'_\tau \had b_\tau)$ for $\tau = t_a,\dots,T-2$
-  \State Call \Call{RetreatQ}{$S', q, 0, t_b$}
-  \State Update $\mathrm{pref}[\tau+1] \gets \mathrm{pref}[\tau] + c_\tau(\one - S'_\tau)^\top b_\tau$ for $\tau = t_a,\dots,T-1$
-\EndProcedure
-\end{algorithmic}
-\end{algorithm}
+% Pending approval of Section 4.1 before drafting Section 4.2.
 
-\begin{algorithm}[htbp]
-\caption{\texttt{FBA-BSRR}: Forward--Backward Alternating Block-Step Repair}
-\label{alg:fba}
-\footnotesize
-\begin{algorithmic}[1]
-\Require Synchronized plan $(p, e, S, b, q)$, window $[t_a, t_b]$, agent subset $\mathcal{A}_{\mathrm{sub}}$, max sweeps $S_{\max}=2$
-\For{$s = 1$ \textbf{to} $S_{\max}$}
-  \State $\textit{moved} \gets \mathbf{false}$
-  \For{$t = t_a$ \textbf{to} $t_b$} \Comment{Forward pass}
-    \State Shuffle $\mathcal{A}_{\mathrm{sub}}$; for each $k \in \mathcal{A}_{\mathrm{sub}}$, strip $k$'s $t$-step effort from $-\ln S_t$
-    \State Enumerate turn- and bridge-feasible candidates $C_{k,t}$ (Prop.~\ref{prop:turn})
-    \State Pick $(p^\star, e^\star) = \arg\max_{p \in C_{k,t}} G_{k,t}(p, e^\star(p))$ via Thm.~\ref{thm:step_sens} \& Cor.~\ref{cor:effort}
-    \State Commit if $\Delta J > 10^{-13}$ (set $\textit{moved}\gets\mathbf{true}$); if $t < t_b$, set $b_{t+1}\gets M(S_t\had b_t)$
-  \EndFor
-  \For{$t = t_b$ \textbf{downto} $t_a$} \Comment{Backward pass}
-    \State Shuffle $\mathcal{A}_{\mathrm{sub}}$; optimize each $(k,t)$ identically via Thm.~\ref{thm:step_sens} \& Cor.~\ref{cor:effort}
-    \State If $t > t_a$, retreat $q_{t-1}$ from $(S_t, q_t)$ via \eqref{eq:backward}
-  \EndFor
-  \If{\textbf{not} $\textit{moved}$} \textbf{break} \EndIf
-\EndFor
-\end{algorithmic}
-\end{algorithm}
+\subsection{Adjoint-guided large neighborhood search}
+\label{sec:lns_algo}
 
-\begin{algorithm}[htbp]
-\caption{Canonical Turn-Constrained \textsc{DyNA-LNS} (\UU{})}
-\label{alg:dyna_lns}
-\footnotesize
-\begin{algorithmic}[1]
-\Require Instance $\mathcal{I}$, wall budget $B$, warmstart frac.\ $0.15$, window $L_w=12$, seed
-\State $t_0 \gets \text{clock}()$; run 1-sweep Adjoint-DP warmstart with independent accept deadline $t_0 + 0.15 B$
-\State Initialize incumbent $(\mathbf{x}_{\mathrm{best}}, \mathbf{x}_{\mathrm{cur}})$, $\mathrm{pref}$, pheromone $\tau$, and operator time EMAs $\widehat{\Delta t}_{\mathrm{op}}$
-\While{$\text{clock}() < t_0 + B$}
-  \State Build candidate windows $\mathcal{C}$ (cached by plan version); mask invalid or unaffordable ops ($\widehat{\Delta t}_{\mathrm{op}} \le \text{rem}$)
-  \State Sample $(\mathrm{op}, w, \tau_{\mathrm{tier}})$ uniformly over valid $\{\texttt{Op0},\texttt{Op1},\texttt{Op2}\}$, targets, and $\{0,1,2\}$
-  \State Clone working state; execute \texttt{Op0} (Alg.~\ref{alg:inc}--\ref{alg:fba}), \texttt{Op1}, or \texttt{Op2}
-  \State Update $\widehat{\Delta t}_{\mathrm{op}}$ EMA
-  \If{candidate valid \textbf{and} $\text{cand}.\COS > \mathbf{x}_{\mathrm{best}}.\COS + 10^{-12}$}
-    \State \textbf{if} $\theta_{\max}$ active \textbf{then} check trajectory feasibility (bounds, obstacles, adjacency, turns)
-    \State Read post-check timestamp $t_{\mathrm{chk}} \gets \text{clock}()$
-    \If{$t_{\mathrm{chk}} \le t_0 + B$ \textbf{and} trajectory check passed}
-      \State Call \Call{CommitWindow}{$\cdot$} (Alg.~\ref{alg:inc}); update $\mathbf{x}_{\mathrm{best}}, \mathbf{x}_{\mathrm{cur}}, \tau$, and anytime log
-    \EndIf
-  \EndIf
-\EndWhile
-\State \Return $\mathbf{x}_{\mathrm{best}}$ (pre-deadline snapshot $\COS_{\mathrm{budget}}$) and end-to-end return latency
-\Statex \textit{Post-solve (external evaluator):} run full trajectory-and-effort feasibility audit on returned plan.
-\end{algorithmic}
-\end{algorithm}
-
-Reading $t_{\mathrm{chk}}$ \emph{after} the in-loop trajectory check (Algorithm~\ref{alg:dyna_lns}, Lines~9--11) prevents candidates finishing turn verification after $t_0 + B$ from entering $\COS_{\mathrm{budget}}$, while the external evaluator independently verifies both trajectories and effort budgets after return. Non-preemptive Numba kernel calls can still complete past $t_0 + B$; those return-time overruns are reported separately in Table~\ref{tab:overrun}. Table~\ref{tab:complexity} summarizes asymptotic time and space complexity.
-
-\input{tables/tbl_complexity}
+% Pending Section 4.2.

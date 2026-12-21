@@ -1,7 +1,8 @@
+\PassOptionsToPackage{hyperfootnotes=false}{hyperref}
 \documentclass[a4paper,fleqn]{cas-sc}
 
 \usepackage[authoryear]{natbib}
-\usepackage{amsmath,amssymb,amsthm,bm,mathtools}
+\usepackage{amsmath,amssymb,bm,mathtools}
 \usepackage{booktabs,multirow,array,threeparttable}
 \usepackage{graphicx}
 \usepackage{subcaption}
@@ -10,22 +11,15 @@
 \usepackage{microtype}
 \usepackage{xcolor}
 \usepackage{url}
+\usepackage[scaled=.85]{inconsolata}
 \usepackage{placeins}
 \usepackage{hyperref}
 
 \hypersetup{
   hidelinks,
-  pdftitle={Adjoint-Guided Incremental Large Neighborhood Search for Multi-Agent Moving-Target Search Over Occluded 2.5D Terrain},
+  pdftitle={DyNA-LNS: Adjoint-Guided Large Neighborhood Search for Cooperative Detection of a Moving Target},
   pdfauthor={First Author}
 }
-
-% Theorem environments
-\newtheorem{theorem}{Theorem}
-\newtheorem{lemma}{Lemma}
-\newtheorem{corollary}{Corollary}
-\newtheorem{proposition}{Proposition}
-\newdefinition{remark}{Remark}
-\newproof{pf}{Proof}
 
 % Clean macros
 \newcommand{\bp}{\,\mathrm{bp}}
@@ -37,20 +31,50 @@
 \newcommand{\had}{\odot}
 \newcommand{\ind}{\mathbb{I}}
 \newcommand{\UU}{\textup{UU}}
+\newcommand{\rev}[1]{\textcolor{red}{#1}}
 
 % Float & break tuning to avoid orphan floats and overfull lines
 \def\floatpagepagefraction{1}
 \def\textpagefraction{.001}
 \emergencystretch=1.5em
 
+% Guard cas-common Abstract/Keywords box: fix 117pt zero-width hbox overfull and prevent keywords overlapping Section 1 when abstract is shorter than keywords
+\newsavebox{\FixedAbsBox}
+\ExplSyntaxOn
+\RenewDocumentEnvironment { Abstract } { o }
+{
+  \IfNoValueTF { #1 } { }
+  { \tex_gdef:D \abstracttitle { #1 } }
+  \begin{lrbox}{\FixedAbsBox}
+  \begin{minipage}[t]{0.65\textwidth}
+  \parindent 0pt
+  \noindent \abstractname \par
+  \skip_vertical:n { -4pt }
+  \noindent \rule{\linewidth}{.2pt}\par \footnotesize
+  \ignorespaces \everypar { \parindent=1.5em }
+}
+{
+  \par
+  \end{minipage}
+  \end{lrbox}
+  \par\noindent
+  \box_if_empty:NTF \g_stm_key_box
+  { \hspace*{.35\textwidth}\usebox{\FixedAbsBox}\par }
+  {
+    \makebox[.35\textwidth][l]{\box\g_stm_key_box}%
+    \usebox{\FixedAbsBox}\par
+  }
+}
+\ExplSyntaxOff
+
 \begin{document}
 \let\WriteBookmarks\relax
 \let\printorcid\relax
 
-\shorttitle{Adjoint-Guided Incremental LNS for Moving-Target Search}
+\shorttitle{DyNA-LNS for Cooperative Moving-Target Search}
 \shortauthors{First Author et~al.}
 
-\title[mode = title]{Adjoint-Guided Incremental Large Neighborhood Search for Multi-Agent Moving-Target Search Over Occluded 2.5D Terrain}
+\title[mode = title]{DyNA-LNS: Adjoint-Guided Large Neighborhood Search for Cooperative Detection of a Moving Target}
 
 \author[1]{First Author}
 \cormark[1]
@@ -64,19 +88,19 @@
 \cortext[1]{Corresponding author. Replace all placeholder author metadata, affiliation, and email prior to formal submission; check anonymization requirements if double-anonymized peer review applies.}
 
 \begin{abstract}
-When a moving target escapes detection, an early change to a search plan alters the probability of finding it at subsequent steps. This dependence makes repeated evaluation of local route changes expensive. We develop DyNA-LNS, a large neighborhood search method that jointly plans routes and allocates sensing effort for heterogeneous unmanned aerial vehicles subject to heading constraints and terrain-dependent visibility. Forward target beliefs and backward adjoints summarize the parts of a plan outside a modified time window. These summaries allow the planner to evaluate the global effect of a local change by recomputing only the window. Across four grid sizes, isolated window evaluation was $5.64$ to $11.77$ times faster than full recomputation, with a maximum absolute discrepancy below $3\times10^{-15}$. Under matched time budgets, DyNA-LNS with uniform neighborhood selection achieved higher mean detection probability than a forward--backward dynamic programming baseline in 10 of 12 settings. The improvement was significant after Holm correction in three of six synthetic settings; the baseline performed better on the $100\times100$ grid. On three real elevation maps, each represented by five patches, mean gains were positive but did not reach significance in crop-level tests. Compared with flat-terrain planning, 20.1--21.7\% of canyon effort targeted links unavailable under the terrain-aware sensor model. Adaptive and learned neighborhood selectors showed no statistically significant improvement over uniform selection.
+Placeholder abstract pending completion of the main manuscript sections.
 \end{abstract}
 
 \begin{highlights}
-\item Sparse forward-backward adjoint yields exact single-step sensitivity in O(|Vk|).
-\item Window evaluation runs 5.64x--11.77x faster with error below 3e-15 vs full eval.
-\item Strict turn pruning gives 100\% feasible paths across all 12 benchmark suites.
-\item Verified 15/15 no-turn 5x5 MILP optima confirm 0.00\% and 0.09\% mean gaps.
-\item Adaptive and PPO/GNN selectors do not beat uniform selection under equal time.
+\item Exact window scoring matches full-horizon evaluation at a 5.64--11.77$\times$ speedup.
+\item With fixed cell and remaining plan, adjoints yield optimal per-step effort splits.
+\item Exact adjoint gains enable monotonic single-step trajectory repair.
+\item Uniform DyNA-LNS exceeds FAB-DP in mean detection probability on 10 of 12 suites.
+\item Adaptive and neural selectors offer no statistically significant edge over uniform.
 \end{highlights}
 
 \begin{keywords}
-Moving-target search \sep Adjoint sensitivity \sep Large neighborhood search \sep Effort allocation \sep Digital elevation model \sep Multi-UAV path planning \sep Kinematic constraints
+Moving-target search \sep Adjoint sensitivity \sep Large neighborhood search \sep Effort allocation \sep Digital elevation model \sep Multi-UAV planning
 \end{keywords}
 
 \maketitle
@@ -91,9 +115,11 @@ Moving-target search \sep Adjoint sensitivity \sep Large neighborhood search \se
 
 \FloatBarrier
 \appendix
+\renewcommand\floatpagefraction{.55}
 \input{sections/appendix}
 
 \FloatBarrier
+\renewcommand\floatpagefraction{.9}
 \section*{Funding}
 [Placeholder: authors to disclose all funding sources and grant numbers prior to submission, or confirm that no specific grant was received.]
 

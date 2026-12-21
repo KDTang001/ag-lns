@@ -32,16 +32,22 @@ def esc(s: str) -> str:
     )
 
 
+def fmt_sci_math(val: float, digits: int = 2) -> str:
+    s = f"{val:.{digits}e}"
+    mant, exp_str = s.split("e")
+    return rf"{mant}\times 10^{{{int(exp_str)}}}"
+
+
 def fmt_p(p: float) -> str:
     if p < 1e-3:
-        return f"{p:.2e}"
+        return f"${fmt_sci_math(p)}$"
     if p >= 0.995:
         return "1.00"
     return f"{p:.3g}"
 
 
 def write_tex(name: str, lines: List[str]) -> None:
-    use_resize = name not in ("tbl_overrun.tex",)
+    use_resize = name not in ("tbl_overrun.tex", "tbl_novelty.tex", "tbl_full_12suites.tex")
     out_lines: List[str] = []
     for ln in lines:
         if use_resize and ln.startswith(r"\begin{tabular}"):
@@ -64,7 +70,7 @@ def build_milp_table() -> None:
     lines = [
         r"\begin{table}[pos=htbp]",
         r"\centering",
-        r"\caption{Small-scale exact MILP optimality verification (Proposition~\ref{prop:milp}) on the two discrete-effort, no-turn-limit $5\times 5$ instance suites ($15/15$ HiGHS Status~7 Optimal per suite, $\mathrm{time\_limit}=180\,\mathrm{s}$, $\mathrm{mip\_rel\_gap}=10^{-6}$). Mean optimum versus mean dual bound is $0.1943417823$ versus $0.1943418376$ on MILP-$5{\times}5$-S and $0.2050715779$ versus $0.2050716437$ on MILP-$5{\times}5$-M; values below are rounded to five decimal places. Both \emph{Proven Gap} and \emph{Dual Gap} use identical formulas over all 15 instances per suite.}",
+        r"\caption{Small-scale exact MILP optimality verification (formulation and equivalence proof in Appendix~\ref{app:theory_proofs}) on the two discrete-effort, no-turn-limit $5\times 5$ instance suites ($15/15$ HiGHS Status~7 Optimal per suite, $\mathrm{time\_limit}=180\,\mathrm{s}$, $\mathrm{mip\_rel\_gap}=10^{-6}$). Mean optimum versus mean dual bound is $0.1943417823$ versus $0.1943418376$ on MILP-$5{\times}5$-S and $0.2050715779$ versus $0.2050716437$ on MILP-$5{\times}5$-M; values below are rounded to five decimal places. Both \emph{Proven Gap} and \emph{Dual Gap} use identical formulas over all 15 instances per suite.}",
         r"\label{tab:milp}",
         r"\footnotesize",
         r"\setlength{\tabcolsep}{4.5pt}",
@@ -112,7 +118,7 @@ def build_inc_microbench() -> None:
     for r in mb:
         lines.append(
             f"{esc(r['config'])} & {r['N']} & {r['T']} & {r['K']} & {r['Lw']} & "
-            f"${r['cos_abs_err']:.2e}$ & {r['eval_inc_ms']:.3f} & {r['eval_full_ms']:.3f} & "
+            f"${fmt_sci_math(r['cos_abs_err'])}$ & {r['eval_inc_ms']:.3f} & {r['eval_full_ms']:.3f} & "
             f"\\textbf{{{r['eval_speedup']:.2f}$\\times$}} & {r['op0_inc_ms']:.2f}/{r['op0_full_ms']:.2f} & "
             f"\\textbf{{{r['op0_speedup']:.2f}$\\times$}} \\\\"
         )
@@ -200,7 +206,7 @@ def build_core_ablation_table() -> None:
     lines = [
         r"\begin{table}[pos=htbp]",
         r"\centering",
-        r"\caption{Stage-2 core component ablation under frozen uniform-selection DyNA-LNS (\UU{}, $R=3$, single-threaded CPU, $100.0\%$ feasible). Entries report $\Delta\COS$ in basis points (Holm-$p$ for synthetic suites; unadjusted exact two-sided Wilcoxon $p_r$ for primary Real-DEM $n=5$ crops, exact floor $p=0.0625$). Detailed 82-instance W/T/L counts and supplementary $n=15$ Real-DEM checks appear in Appendix~\ref{app:core_supp}.}",
+        r"\caption{Stage-2 core component ablation under frozen uniform-selection DyNA-LNS (\UU{}, $R=3$, single-threaded CPU, $100.0\%$ feasible). Entries report $\Delta\COS$ in basis points (Holm-$p$ for synthetic suites; unadjusted exact two-sided Wilcoxon $p_r$ for primary Real-DEM $n=5$ crop analysis units, exact floor $p=0.0625$). Detailed 82-instance W/T/L counts and supplementary $n=15$ Real-DEM checks appear in Appendix~\ref{app:core_supp}.}",
         r"\label{tab:core_ablation}",
         r"\footnotesize",
         r"\setlength{\tabcolsep}{4pt}",
@@ -232,7 +238,7 @@ def build_core_ablation_table() -> None:
         r"\bottomrule",
         r"\end{tabular}",
         r"\vspace{3pt}",
-        r"\begin{minipage}{0.98\linewidth}\footnotesize $^{\dagger}$\texttt{w/o Op2} achieves $0/3$ synthetic and $0/2$ Real-DEM crop-level ($0/2$ supplementary instance-level) Holm-significant results (\texttt{Vortex25} Holm $p=0.0515$, \texttt{DEM25} $0.194$). On primary Real-DEM crops ($n=5$), Holm-adjusted $p\ge 0.5$ for all variants due to the exact Wilcoxon floor ($0.0625$). Cumulative 5-suite instance-level W/T/L (82 pairs, Appendix~\ref{app:core_supp}): \texttt{w/o Adjoint Guidance} $=1/0/81$, \texttt{w/o Incremental Eval} $=0/1/81$, \texttt{Single-DP Only} $=13/0/69$, \texttt{FAB-DP} $=17/0/65$, \texttt{w/o Op0} $=20/0/62$, \texttt{with Op3} $=25/0/57$, \texttt{w/o Op2} $=35/0/47$, \texttt{w/o Op1} $=38/0/44$.\end{minipage}",
+        r"\begin{minipage}{0.98\linewidth}\footnotesize $^{\dagger}$\texttt{w/o Op2} achieves $0/3$ synthetic and $0/2$ Real-DEM crop-unit ($0/2$ supplementary instance-level) Holm-significant results (\texttt{Vortex25} Holm $p=0.0515$, \texttt{DEM25} $0.194$). On primary Real-DEM crop analysis units ($n=5$), Holm-adjusted $p\ge 0.5$ for all variants due to the exact Wilcoxon floor ($0.0625$). Cumulative 5-suite instance-level W/T/L (82 pairs, Appendix~\ref{app:core_supp}): \texttt{w/o Adjoint Guidance} $=1/0/81$, \texttt{w/o Incremental Eval} $=0/1/81$, \texttt{Single-DP Only} $=13/0/69$, \texttt{FAB-DP} $=17/0/65$, \texttt{w/o Op0} $=20/0/62$, \texttt{with Op3} $=25/0/57$, \texttt{w/o Op2} $=35/0/47$, \texttt{w/o Op1} $=38/0/44$.\end{minipage}",
         r"\end{table}",
     ])
     write_tex("tbl_core_ablation.tex", lines)
@@ -252,7 +258,7 @@ def build_main_summary_and_external() -> None:
     lines = [
         r"\begin{table}[pos=htbp]",
         r"\centering",
-        r"\caption{Summary of mean leads versus Holm-significant leads across the 12 equal-wall-clock evaluation suites (not 12 independent geographic regions). Primary inference uses $n=5$ crops on the 6 Real-DEM suites (exact two-sided Wilcoxon floor $p=0.0625$, hence $0/6$ can reach $<0.05$); supplementary $n=15$ instance-level counts are separated explicitly. \UU{} and \texttt{Random-LNS (No-Op3)} share the same uniform sampling distribution by construction of their sampling rules (Op3 disabled).}",
+        r"\caption{Summary of mean leads versus Holm-significant leads across the 12 equal-wall-clock evaluation suites (not 12 independent geographic regions). Primary inference uses $n=5$ crop analysis units on the 6 Real-DEM suites (exact two-sided Wilcoxon floor $p=0.0625$, hence $0/6$ can reach $<0.05$); supplementary $n=15$ instance-level counts are separated explicitly. \UU{} and \texttt{Random-LNS (No-Op3)} share the same uniform sampling distribution by construction of their sampling rules (Op3 disabled).}",
         r"\label{tab:main_summary}",
         r"\footnotesize",
         r"\setlength{\tabcolsep}{3.5pt}",
@@ -322,7 +328,7 @@ def build_real_dem_cf_and_overrun() -> None:
     lines = [
         r"\begin{table}[pos=htbp]",
         r"\centering",
-        r"\caption{Comparison of terrain-aware versus flat-terrain (zeroed elevation) planning evaluated under the terrain-aware 2.5D sensor model. This comparison measures the combined effect of elevation-dependent visibility, conical FoV, slant range, and grazing-angle attenuation; \emph{Unavail.\ Eff.} reports the fraction of flat-terrain effort assigned to links unavailable under the terrain-aware sensor model. Primary inference uses $n=5$ crops per tile (exact two-sided Wilcoxon floor $p=0.0625$); supplementary $n=15$ instance-level $p$-values follow the slash.}",
+        r"\caption{Comparison of terrain-aware versus flat-terrain (zeroed elevation) planning evaluated under the terrain-aware 2.5D sensor model. This comparison measures the combined effect of elevation-dependent visibility, conical FoV, slant range, and grazing-angle attenuation; \emph{Unavail.\ Eff.} reports the fraction of flat-terrain effort assigned to links unavailable under the terrain-aware sensor model. Primary inference uses $n=5$ crop analysis units per tile (exact two-sided Wilcoxon floor $p=0.0625$); supplementary $n=15$ instance-level $p$-values follow the slash.}",
         r"\label{tab:real_dem_cf}",
         r"\footnotesize",
         r"\setlength{\tabcolsep}{3.2pt}",
@@ -389,18 +395,21 @@ def build_appendix_12suites() -> None:
     ]
     for idx, (sname, sblk) in enumerate(ps["suites"].items(), start=1):
         is_r = sname.startswith("Real-")
-        unit = "crop" if is_r else "instance"
-        utag = "PRIMARY: $n{=}5$ crops" if is_r else f"$n{{=}}{sblk['n_instances']}$"
+        utag = "PRIMARY: $n{=}5$ crop analysis units" if is_r else f"$n{{=}}{sblk['n_instances']}$"
+        fperm = sblk.get("friedman_perm_p")
+        perm_str = f", $p_{{\\mathrm{{perm}}}}={fmt_sci_math(fperm)}$" if fperm is not None else ""
         lines.extend([
             r"\begin{table}[pos=htbp]",
             r"\centering",
-            rf"\caption{{Suite {idx}/12: \texttt{{{esc(sname)}}} ({utag}, budget={sblk['wall_budget_s']:.1f}\,s, Friedman $\chi^2={sblk['friedman_chi2']:.2f}$, $p={sblk['friedman_p']:.2e}$).}}",
+            rf"\caption{{Suite {idx}/12: \texttt{{{esc(sname)}}} ({utag}, budget={sblk['wall_budget_s']:.1f}\,s, Friedman $\chi^2={sblk['friedman_chi2']:.2f}$, $p={fmt_sci_math(sblk['friedman_p'])}${perm_str}).}}",
             rf"\label{{tab:suite_{idx}}}",
-            r"\scriptsize",
-            r"\setlength{\tabcolsep}{2.8pt}",
-            r"\begin{tabular}{l cc c c cc}",
+            r"\footnotesize",
+            r"\setlength{\tabcolsep}{0pt}",
+            r"\begin{tabular*}{\tblwidth}{@{\extracolsep{\fill}}l cc ccc c cc c@{}}",
             r"\toprule",
-            r"Method & Mean $\pm$ InstSD & SeedSD & vs.\ FAB-DP (bp, 95\% CI, Holm-$p$) & $d_z$ & vs.\ UU (bp, Holm-$p$) & Rank / Steps \\",
+            r" & & & \multicolumn{3}{c}{vs.\ FAB-DP} & & \multicolumn{2}{c}{vs.\ UU} & \\",
+            r"\cmidrule(lr){4-6}\cmidrule(lr){8-9}",
+            r"Method & Mean $\pm$ InstSD & SeedSD & $\Delta$ (bp) & 95\% CI (bp) & Holm-$p$ & $d_z$ & $\Delta$ (bp) & Holm-$p$ & Rank / Steps \\",
             r"\midrule",
         ])
         key_f = "vs_fab_crop" if is_r else "vs_fab_inst"
@@ -409,23 +418,24 @@ def build_appendix_12suites() -> None:
             am = sblk["methods"][m]
             sd_s = "---" if am["seed_std"] is None else f"{am['seed_std']:.5f}"
             if m == "Classical FAB-DP":
-                fb_s = dz_s = "---"
+                d_fb = ci_fb = p_fb = dz_s = "---"
             else:
                 rf = am[key_f]
-                fb_s = f"${rf['delta_bp']:+.1f}$ $[{rf['lo_bp']:+.1f},{rf['hi_bp']:+.1f}]$ ({fmt_p(rf['holm_p'])})"
+                d_fb = f"${rf['delta_bp']:+.1f}$"
+                ci_fb = f"$[{rf['lo_bp']:+.1f},{rf['hi_bp']:+.1f}]$"
+                p_fb = fmt_p(rf["holm_p"])
                 dz_s = f"${rf['cohen_dz']:+.2f}$"
             if m == "Frozen DyNA-LNS (UU)":
-                uu_s = "---"
+                d_uu = p_uu = "---"
             else:
                 ru = am[key_u]
-                uu_s = f"${ru['delta_bp']:+.1f}$ ({fmt_p(ru['holm_p'])})"
+                d_uu = f"${ru['delta_bp']:+.1f}$"
+                p_uu = fmt_p(ru["holm_p"])
             st_s = f"{am['steps_mean']:.1f}" if am["steps_mean"] > 0 else "---"
             lines.append(
-                f"{esc(m)} & ${am['mean']:.5f}\\pm{am['inst_std']:.5f}$ & {sd_s} & {fb_s} & {dz_s} & {uu_s} & {am['rank']:.2f} / {st_s} \\\\"
+                f"{esc(m)} & ${am['mean']:.5f}\\pm{am['inst_std']:.5f}$ & {sd_s} & {d_fb} & {ci_fb} & {p_fb} & {dz_s} & {d_uu} & {p_uu} & {am['rank']:.2f} / {st_s} \\\\"
             )
-        lines.extend([r"\bottomrule", r"\end{tabular}", r"\end{table}"])
-        if idx % 3 == 0:
-            lines.append(r"\clearpage")
+        lines.extend([r"\bottomrule", r"\end{tabular*}", r"\end{table}"])
     write_tex("tbl_full_12suites.tex", lines)
 
 
@@ -443,14 +453,15 @@ def build_complexity_table() -> None:
         r"\midrule",
         r"Full \texttt{evaluate\_cos} & $O(T N d_M)$ & $O(TN)$ & Recomputes unchanged prefix/suffix \\",
         r"Incremental Window Eval (Alg.~\ref{alg:inc}) & $O(L N d_M)$ & $O(TN)$ & Microbench $5.64\times$--$11.77\times$ ($|{\Delta J}|{<}3{\times}10^{-15}$) \\",
-        r"Step Sensitivity + Discrete Effort & $O(d_V Q)$ & $O(N d_V)$ & Thm.~\ref{thm:step_sens} + Cor.~\ref{cor:effort} ($O(d_V + Q\log d_V)$ heap) \\",
+        r"Accepted-Move Cache Sync & $O(T N d_M)$ & $O(TN)$ & Triggered only on accepted moves \\",
+        r"Step Sensitivity + Discrete Effort & $O(d_V Q)$ & $O(N d_V)$ & Linear scan (optional $O(d_V + Q\log(1+n_a))$ heap) \\",
         r"Step Sensitivity + Continuous KKT & $O(d_V \log d_V)$ & $O(N d_V)$ & Closed-form, zero root-finding error \\",
         r"\texttt{FBA-BSRR} Sweep (Op0, Alg.~\ref{alg:fba}) & $O(S_{\max} L (K_{\mathrm{sub}} d_A d_V Q + N d_M))$ & $O(TN + K T d_V)$ & Linear in $N$, $L$, $K_{\mathrm{sub}}$ \\",
         r"\texttt{Single-DP} (Op1, turn-limited) & $O(T |E_A| d_A)$ & $O(T |E_A|)$ & Edge-state DP; bottleneck at $100{\times}100$ \\",
         r"Stratified Pheromone Update & $O(KT)$ & $O(G |E_A|)$ & Replaces $O(N^2)$ dense table \\",
         r"NGASP \citep{Gao2026NGASP} & $O(N^2 + A K T d_A)$ & $O(N^2)$ & Dense edge matrix + static GNN \\",
         r"CMV \citep{Wen2026CMV} & $O(K T d_A)$ & $O(N)$ & Fast, strictly myopic (no $q_t$) \\",
-        r"Exact MILP (HiGHS, Prop.~\ref{prop:milp}) & Exp.\ in $KTN$ & $O(KTNQ)$ & No-turn-limit $5{\times}5$ certifier \\",
+        r"Exact MILP (HiGHS) & Exp.\ in $KTN$ & $O(KTNQ)$ & No-turn-limit $5{\times}5$ certifier (Appendix~\ref{app:theory_proofs}) \\",
         r"\bottomrule",
         r"\end{tabular}",
         r"\end{table}",
@@ -462,30 +473,27 @@ def build_novelty_matrix() -> None:
     lines = [
         r"\begin{table}[pos=htbp]",
         r"\centering",
-        r"\caption{Comparison of problem scope and algorithmic properties against foundational search theory, directly related moving-target search studies, and recent LNS/neural-ACO planners.}",
+        r"\caption{Comparison of representative search planning studies across problem scope, modeling assumptions, and evaluation mechanisms.}",
         r"\label{tab:novelty}",
-        r"\footnotesize",
-        r"\setlength{\tabcolsep}{3pt}",
-        r"\begin{tabular}{l ccccccc c}",
+        r"\setlength{\tabcolsep}{0pt}",
+        r"\begin{tabular*}{\tblwidth}{@{\extracolsep{\fill}}lllllll@{}}",
         r"\toprule",
-        r"Work & Moving & Path+Effort & Exact $q_t$ & Inc.\ Win. & Het.\ $K{\ge}2$ & DEM & Exact & Controlled \\",
-        r" & Target & Joint Opt. & (Sparse) & Eval & + Turn Lim. & LoS & Cert. & ALNS/RL \\",
+        r"Study & Target & Agents & Effort & Terrain \& Motion & Method & Evaluation \\",
         r"\midrule",
-        r"\citet{Brown1980OptimalSearch} & Yes & Effort & Yes$^\ast$ & No & No & No & No & N/A \\",
-        r"\citet{Washburn1983FAB} (FAB) & Yes & Pointwise & Yes$^\ast$ & No & No/Lim. & No & No & N/A \\",
-        r"\citet{Eagle1984Constrained,EagleYee1990BB} & Yes & Single look & No & No & No & No & B\&B & N/A \\",
-        r"\citet{Delavernhe2021MultiSensor} & Yes & Travel$^\parallel$ & No & No & Multi (no turn) & No & PLB$^\parallel$ & No \\",
-        r"\citet{Morin2023OSPV} (OSPV) & Yes & Disc.\ scan$^\S$ & No & No & Not inc.$^\S$ & Vis.\ reg. & MILP & 96 ACO \\",
-        r"\citet{Wen2026CMV} (CMV) & Modelled$^\dagger$ & No (myopic) & No & No & Yes (no turn) & No & No & N/A \\",
-        r"\citet{Gao2026NGASP} (NGASP) & Yes & No & No & No & No ($O(N^2)$) & No & No & Static GNN \\",
-        r"\citet{Tran2026DyNACO} (DyNACO) & No (static) & No & No & SRR$^\ddagger$ & CVRP only & No & No & Dyn.\ GNN \\",
-        r"\citet{Chen2026MAAGLNS} (MAAGLNS) & No (static) & Coverage & No & No & Truck+UAV & No & Gurobi & ALNS \\",
+        r"\citet{Brown1980OptimalSearch} & Moving & N/A & Continuous & Unconstrained & Iterative FB & Full-horizon sweep \\",
+        r"\citet{Washburn1983FAB} & Moving & Single & Cont.\ or none & Reachable grid & FAB & Full-horizon sweep \\",
+        r"\citet{EagleYee1990BB} & Moving & Single & No & Reachable grid & B\&B & Convex-relax.\ bound \\",
+        r"\citet{Delavernhe2021MultiSensor} & Both & Multi & Continuous & Travel-cost grid & Linear greedy & Linear approx. \\",
+        r"\citet{Morin2023OSPV} & Moving & Single & Discrete & 2D visibility & ACO / MILP & Full-path forward \\",
+        r"\citet{Wen2026CMV} & Moving & Multi & N/A & 2D obstacles & Rolling assign. & Single-step field \\",
+        r"\citet{Gao2026NGASP} & Moving & Single & Discrete & 2D obstacles & Static GNN-ACO & Full-path forward \\",
+        r"\citet{Chen2026MAAGLNS} & Static & Multi & N/A & 2D planar & Multi-stage LNS & Static path eval. \\",
         r"\midrule",
-        r"\textbf{DyNA-LNS (Ours)} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} & \textbf{$5{\times}5$ (15/15)} & \textbf{2$\times$2 + PPO} \\",
+        r"\textbf{DyNA-LNS (Ours)} & \textbf{Moving} & \textbf{Multi} & \textbf{Disc.\ \& cont.} & \textbf{2.5D DEM, turn} & \textbf{Adjoint LNS} & \textbf{Exact window eval.} \\",
         r"\bottomrule",
-        r"\end{tabular}",
+        r"\end{tabular*}",
         r"\vspace{3pt}",
-        r"\begin{minipage}{0.98\linewidth}\footnotesize $^\ast$Unconstrained or pointwise-search formulations (not full-FoV, turn-constrained multi-agent paths over 2.5D DEMs). $^\parallel$Multi-sensor moving-target search with traveling costs, greedy linear approximation, and a piecewise-linear parametric lower bound (PLB). $^\S$Finite discrete scan effort with inter-region visibility (OSPV) benchmarked across 96 ACO variants against greedy heuristics and MILP; heterogeneous multi-UAV turn limits, ray-cast DEMs, and incremental window evaluation are outside scope. $^\dagger$Drift derived mathematically, but experiments evaluated zero-drift isotropic diffusion. $^\ddagger$Scope-restricted refinement (SRR) locality breaks under Markov belief drift.\end{minipage}",
+        r"\parbox{\tblwidth}{\raggedright Abbreviations: ACO, ant colony opt.; B\&B, branch-and-bound; DEM, digital elevation model; FB, forward--backward.}",
         r"\end{table}",
     ]
     write_tex("tbl_novelty.tex", lines)

@@ -1,12 +1,16 @@
 \documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
 \usepackage[margin=1in]{geometry}
+\usepackage{xcolor}
 \begin{document}
+\noindent\textbf{DyNA-LNS: Adjoint-Guided Large Neighborhood Search for Cooperative Detection of a Moving Target}
+\vspace{6pt}
 \section*{Highlights}
 \begin{itemize}
-  \item Sparse forward-backward adjoint yields exact single-step sensitivity in O(|Vk|).
-  \item Window evaluation runs 5.64x--11.77x faster with error below 3e-15 vs full eval.
-  \item Strict turn pruning gives 100\% feasible paths across all 12 benchmark suites.
-  \item Verified 15/15 no-turn 5x5 MILP optima confirm 0.00\% and 0.09\% mean gaps.
-  \item Adaptive and PPO/GNN selectors do not beat uniform selection under equal time.
+  \item Exact window scoring matches full-horizon evaluation at a 5.64--11.77$\times$ speedup.
+  \item With fixed cell and remaining plan, adjoints yield optimal per-step effort splits.
+  \item Exact adjoint gains enable monotonic single-step trajectory repair.
+  \item Uniform DyNA-LNS exceeds FAB-DP in mean detection probability on 10 of 12 suites.
+  \item Adaptive and neural selectors offer no statistically significant edge over uniform.
 \end{itemize}
 \end{document}
