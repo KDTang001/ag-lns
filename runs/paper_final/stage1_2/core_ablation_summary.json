@@ -8,7 +8,7 @@
     "Vortex25_2s": {
       "n_instances": 20,
       "methods": {
-        "Full DyNA-LNS": {
+        "Full AG-LNS": {
           "cos_mean": 0.6406029457664932,
           "cos_std": 0.10866537280472889,
           "steps_mean": 163.15,
@@ -188,11 +188,11 @@
     "DEM25_2s": {
       "n_instances": 20,
       "methods": {
-        "Full DyNA-LNS": {
+        "Full AG-LNS": {
           "cos_mean": 0.6902438329200875,
           "cos_std": 0.09775631220992106,
           "steps_mean": 162.3,
-          "rank": 2.95,
+          "rank": 2.975,
           "vs_full": null
         },
         "w/o Op0": {
@@ -325,7 +325,7 @@
           "cos_mean": 0.6897397194591119,
           "cos_std": 0.09785346822090854,
           "steps_mean": 108.9,
-          "rank": 4.65,
+          "rank": 4.625,
           "vs_full": {
             "n": 20,
             "delta_bp": -5.041134609756581,
@@ -368,7 +368,7 @@
     "Smooth64_5s": {
       "n_instances": 12,
       "methods": {
-        "Full DyNA-LNS": {
+        "Full AG-LNS": {
           "cos_mean": 0.5160301590659645,
           "cos_std": 0.1500876605426172,
           "steps_mean": 33.638888888888886,
@@ -548,7 +548,7 @@
     "Real-A_2s": {
       "n_instances": 15,
       "methods": {
-        "Full DyNA-LNS": {
+        "Full AG-LNS": {
           "cos_mean": 0.6657686793624259,
           "cos_std": 0.0899245978521145,
           "steps_mean": 58.93333333333333,
@@ -728,7 +728,7 @@
     "Real-C_2s": {
       "n_instances": 15,
       "methods": {
-        "Full DyNA-LNS": {
+        "Full AG-LNS": {
           "cos_mean": 0.5902387007590477,
           "cos_std": 0.10527193411244327,
           "steps_mean": 60.422222222222224,

@@ -5,7 +5,11 @@ Zero manual transcription of experimental numbers.
 from __future__ import annotations
 
 import csv
-import json
+
+if __package__:
+    from ._result_labels import load_results
+else:
+    from _result_labels import load_results
 import os
 from typing import Any, Dict, List
 
@@ -65,7 +69,7 @@ def write_tex(name: str, lines: List[str]) -> None:
 
 
 def build_milp_table() -> None:
-    ps = json.load(open(os.path.join(PF, "paper_summary.json"), encoding="utf-8"))
+    ps = load_results(open(os.path.join(PF, "paper_summary.json"), encoding="utf-8"))
     mu = ps["milp_unified"]
     lines = [
         r"\begin{table}[pos=htbp]",
@@ -102,7 +106,7 @@ def build_milp_table() -> None:
 
 
 def build_inc_microbench() -> None:
-    mb = json.load(open(os.path.join(S12, "inc_microbench.json"), encoding="utf-8"))
+    mb = load_results(open(os.path.join(S12, "inc_microbench.json"), encoding="utf-8"))
     lines = [
         r"\begin{table}[pos=htbp]",
         r"\centering",
@@ -127,7 +131,7 @@ def build_inc_microbench() -> None:
 
 
 def build_factor_2x2_table() -> None:
-    fsum = json.load(open(os.path.join(S12, "factor_2x2_summary.json"), encoding="utf-8"))
+    fsum = load_results(open(os.path.join(S12, "factor_2x2_summary.json"), encoding="utf-8"))
     lines = [
         r"\begin{table}[pos=htbp]",
         r"\centering",
@@ -194,8 +198,8 @@ def build_factor_2x2_table() -> None:
 
 
 def build_core_ablation_table() -> None:
-    cs = json.load(open(os.path.join(S12, "core_ablation_summary.json"), encoding="utf-8"))
-    rc = json.load(open(os.path.join(S12, "core_ablation_real_crop.json"), encoding="utf-8"))
+    cs = load_results(open(os.path.join(S12, "core_ablation_summary.json"), encoding="utf-8"))
+    rc = load_results(open(os.path.join(S12, "core_ablation_real_crop.json"), encoding="utf-8"))
     vars_ = (
         "w/o Op0", "w/o Op1", "w/o Op2", "with Op3",
         "Single-DP Only", "w/o Adjoint Guidance", "w/o Incremental Eval", "Classical FAB-DP",
@@ -206,7 +210,7 @@ def build_core_ablation_table() -> None:
     lines = [
         r"\begin{table}[pos=htbp]",
         r"\centering",
-        r"\caption{Stage-2 core component ablation under frozen uniform-selection DyNA-LNS (\UU{}, $R=3$, single-threaded CPU, $100.0\%$ feasible). Entries report $\Delta\COS$ in basis points (Holm-$p$ for synthetic suites; unadjusted exact two-sided Wilcoxon $p_r$ for primary Real-DEM $n=5$ crop analysis units, exact floor $p=0.0625$). Detailed 82-instance W/T/L counts and supplementary $n=15$ Real-DEM checks appear in Appendix~\ref{app:core_supp}.}",
+        r"\caption{Stage-2 core component ablation under frozen uniform-selection AG-LNS (\UU{}, $R=3$, single-threaded CPU, $100.0\%$ feasible). Entries report $\Delta\COS$ in basis points (Holm-$p$ for synthetic suites; unadjusted exact two-sided Wilcoxon $p_r$ for primary Real-DEM $n=5$ crop analysis units, exact floor $p=0.0625$). Detailed 82-instance W/T/L counts and supplementary $n=15$ Real-DEM checks appear in Appendix~\ref{app:core_supp}.}",
         r"\label{tab:core_ablation}",
         r"\footnotesize",
         r"\setlength{\tabcolsep}{4pt}",
@@ -215,7 +219,7 @@ def build_core_ablation_table() -> None:
         r"Variant vs.\ Full \UU{} & Vortex25 ($n{=}20$) & DEM25 ($n{=}20$) & Smooth64 ($n{=}12$) & Real-A ($n{=}5$) & Real-C ($n{=}5$) & Synth.\ Sig. \\",
         r"\midrule",
     ]
-    full_row = [f"{cs['suites'][s]['methods']['Full DyNA-LNS']['cos_mean']:.5f}" for s in syn_s + real_s]
+    full_row = [f"{cs['suites'][s]['methods']['Full AG-LNS']['cos_mean']:.5f}" for s in syn_s + real_s]
     lines.append(r"Full \UU{} (Mean COS) & " + " & ".join(full_row) + r" & --- \\")
     lines.append(r"\midrule")
 
@@ -245,14 +249,14 @@ def build_core_ablation_table() -> None:
 
 
 def build_main_summary_and_external() -> None:
-    ps = json.load(open(os.path.join(PF, "paper_summary.json"), encoding="utf-8"))
+    ps = load_results(open(os.path.join(PF, "paper_summary.json"), encoding="utf-8"))
     wt = ps["win_tally"]
     ext = ps["external_baseline_summary"]
 
     order = [
         "CMV (ESWA'26)", "DACS", "NGASP (TEVC'26)", "Classical FAB-Pointwise",
-        "Adaptive-ALNS (Full)", "Unguided A-BSRR", "Static-Prior DyNA", "DyNA-Search",
-        "Random-LNS (No-Op3)", "Heuristic-ALNS (No-Op3)", "Frozen DyNA-LNS (UU)",
+        "Adaptive-ALNS (Full)", "Unguided A-BSRR", "Static-Prior DyNA",
+        "Random-LNS (No-Op3)", "Heuristic-ALNS (No-Op3)", "AG-LNS (UU)",
         "Hybrid-Spec-MLP", "Hybrid-Spec-Static", "Hybrid-Spec-GNN",
     ]
     lines = [
@@ -290,7 +294,7 @@ def build_main_summary_and_external() -> None:
         r"\bottomrule",
         r"\end{tabular}",
         r"\vspace{2pt}",
-        r"\begin{minipage}{0.98\linewidth}\scriptsize *Supplementary correlated instance-level ($n=15$) Real-DEM counts. Loss on synthetic suites for all LNS variants occurs exclusively on \texttt{ZeroShot\_100x100\_8s} ($-81.1$ to $-126.0\,\mathrm{bp}$ vs.\ \texttt{FAB-DP}). At supplementary instance level, \texttt{Hybrid-Spec-GNN} also loses 1/12 to \texttt{UU} (\texttt{Real-B\_2s}: $-54.7\,\mathrm{bp}$, Holm $p=0.0336$).\end{minipage}",
+        r"\begin{minipage}{0.98\linewidth}\scriptsize *Supplementary correlated instance-level ($n=15$) Real-DEM counts. Loss on synthetic suites for all LNS variants occurs exclusively on \texttt{ZeroShot\_100x100\_8s} ($-81.1$ to $-126.0\,\mathrm{bp}$ vs.\ \texttt{FAB-DP}). At supplementary instance level, \texttt{Hybrid-Spec-GNN} also loses 1/12 to \texttt{UU} (\texttt{Real-B\_2s}: $-54.7\,\mathrm{bp}$, Holm $p=0.0302$).\end{minipage}",
         r"\end{table}",
     ])
     write_tex("tbl_main_summary.tex", lines)
@@ -300,7 +304,7 @@ def build_main_summary_and_external() -> None:
     l_ext = [
         r"\begin{table}[pos=htbp]",
         r"\centering",
-        r"\caption{Follow-up direct paired two-sided Wilcoxon + Holm verification of every LNS variant against the four external baselines (14 comparators per \texttt{(suite, unit, ref)} family; added in commit \texttt{3559dd4} following the unified benchmark). Entries show \texttt{synth (6 inst) / Real-crop (6, primary) / Real-inst (6, supp.)} Holm-significant win counts ($p<0.05$).}",
+        r"\caption{Follow-up direct paired two-sided Wilcoxon + Holm verification of every LNS variant against the four external baselines (13 comparators per \texttt{(suite, unit, ref)} family). Entries show \texttt{synth (6 inst) / Real-crop (6, primary) / Real-inst (6, supp.)} Holm-significant win counts ($p<0.05$).}",
         r"\label{tab:external_sig}",
         r"\footnotesize",
         r"\setlength{\tabcolsep}{4pt}",
@@ -317,7 +321,7 @@ def build_main_summary_and_external() -> None:
 
 
 def build_real_dem_cf_and_overrun() -> None:
-    cf = json.load(open(os.path.join(S3, "real_dem_counterfactual.json"), encoding="utf-8"))
+    cf = load_results(open(os.path.join(S3, "real_dem_counterfactual.json"), encoding="utf-8"))
     from scipy.stats import wilcoxon
 
     def _pr(d: np.ndarray) -> float:
@@ -382,15 +386,15 @@ def build_real_dem_cf_and_overrun() -> None:
 
 
 def build_appendix_12suites() -> None:
-    ps = json.load(open(os.path.join(PF, "paper_summary.json"), encoding="utf-8"))
+    ps = load_results(open(os.path.join(PF, "paper_summary.json"), encoding="utf-8"))
     lines = [
-        r"% Auto-generated complete 12-suite x 15-method appendix tables",
+        r"% Auto-generated complete 12-suite x 14-method appendix tables",
     ]
     m_order = [
         "CMV (ESWA'26)", "DACS", "NGASP (TEVC'26)", "Classical FAB-Pointwise",
         "Classical FAB-DP", "Adaptive-ALNS (Full)", "Unguided A-BSRR",
-        "Static-Prior DyNA", "DyNA-Search", "Random-LNS (No-Op3)",
-        "Heuristic-ALNS (No-Op3)", "Frozen DyNA-LNS (UU)",
+        "Static-Prior DyNA", "Random-LNS (No-Op3)",
+        "Heuristic-ALNS (No-Op3)", "AG-LNS (UU)",
         "Hybrid-Spec-MLP", "Hybrid-Spec-Static", "Hybrid-Spec-GNN",
     ]
     for idx, (sname, sblk) in enumerate(ps["suites"].items(), start=1):
@@ -425,7 +429,7 @@ def build_appendix_12suites() -> None:
                 ci_fb = f"$[{rf['lo_bp']:+.1f},{rf['hi_bp']:+.1f}]$"
                 p_fb = fmt_p(rf["holm_p"])
                 dz_s = f"${rf['cohen_dz']:+.2f}$"
-            if m == "Frozen DyNA-LNS (UU)":
+            if m == "AG-LNS (UU)":
                 d_uu = p_uu = "---"
             else:
                 ru = am[key_u]
@@ -489,7 +493,7 @@ def build_novelty_matrix() -> None:
         r"\citet{Gao2026NGASP} & Moving & Single & Discrete & 2D obstacles & Static GNN-ACO & Full-path forward \\",
         r"\citet{Chen2026MAAGLNS} & Static & Multi & N/A & 2D planar & Multi-stage LNS & Static path eval. \\",
         r"\midrule",
-        r"\textbf{DyNA-LNS (Ours)} & \textbf{Moving} & \textbf{Multi} & \textbf{Disc.\ \& cont.} & \textbf{2.5D DEM, turn} & \textbf{Adjoint LNS} & \textbf{Exact window eval.} \\",
+        r"\textbf{AG-LNS (Ours)} & \textbf{Moving} & \textbf{Multi} & \textbf{Disc.\ \& cont.} & \textbf{2.5D DEM, turn} & \textbf{Adjoint LNS} & \textbf{Exact window eval.} \\",
         r"\bottomrule",
         r"\end{tabular*}",
         r"\vspace{3pt}",

@@ -1,4 +1,4 @@
-"""Solvers for Multi-Agent Dynamic Target Search (FBA-BSRR, DyNA-Search, and Baselines)."""
+"""Solvers for Multi-Agent Dynamic Target Search (AG-LNS and baselines)."""
 from .absrr import (
     PlanState,
     TimeStratifiedPheromone,
@@ -28,7 +28,10 @@ from .feasibility import (
     check_trajectory_feasibility,
 )
 
+from .ag_lns import solve_ag_lns
+
 __all__ = [
+    "solve_ag_lns",
     "PlanState",
     "TimeStratifiedPheromone",
     "compute_edge_max_horizon",

@@ -1,12 +1,12 @@
 \section{Proposed method}
 \label{sec:algorithm}
 
-To evaluate and refine cooperative trajectories without repeatedly propagating the full horizon, \textsc{DyNA-LNS} combines forward--backward adjoint sensitivities with turn-constrained large neighborhood search. The solver summarizes unmodified horizon segments through window boundary states, enabling exact local scoring of candidate trajectory edits. Guided by the resulting adjoint sensitivities, it jointly optimizes multi-UAV paths and sensing effort allocations across iterative destroy--repair cycles. Fig.~\ref{fig:framework} illustrates the core mechanism of the proposed method.
+To evaluate and refine cooperative trajectories without repeatedly propagating the full horizon, \textsc{AG-LNS} combines forward--backward adjoint sensitivities with turn-constrained large neighborhood search. The solver summarizes unmodified horizon segments through window boundary states, enabling exact local scoring of candidate trajectory edits. Guided by the resulting adjoint sensitivities, it jointly optimizes multi-UAV paths and sensing effort allocations across iterative destroy--repair cycles. Fig.~\ref{fig:framework} illustrates the core mechanism of the proposed method.
 
 \begin{figure}[pos=htbp]
 \centering
 \includegraphics[width=\linewidth]{figures/fig1_framework_mechanism.pdf}
-\caption{Overview of DyNA-LNS. The upper panel illustrates the iterative large neighborhood search loop under a fixed time budget. (a) Local trajectory repair on a \texttt{Real-A} 2.5D terrain instance ($[t_a, t_b] = [6, 13]$, $\theta_{\max} = 60^\circ$), showing two of the three UAVs (the displayed UAV~2 trajectory remains unchanged while sensing effort allocations adjust across the window) and sensing footprints at $t^* = 7$; hatched cells denote coverage available only under the flat-terrain model. (b) Exact evaluation of $[t_a, t_b]$ using cached boundary states, followed by interior adjoint refresh for local repair and cache synchronization upon acceptance.}
+\caption{Overview of AG-LNS. The upper panel illustrates the iterative large neighborhood search loop under a fixed time budget. (a) Local trajectory repair on a \texttt{Real-A} 2.5D terrain instance ($[t_a, t_b] = [6, 13]$, $\theta_{\max} = 60^\circ$), showing two of the three UAVs (the displayed UAV~2 trajectory remains unchanged while sensing effort allocations adjust across the window) and sensing footprints at $t^* = 7$; hatched cells denote coverage available only under the flat-terrain model. (b) Exact evaluation of $[t_a, t_b]$ using cached boundary states, followed by interior adjoint refresh for local repair and cache synchronization upon acceptance.}
 \label{fig:framework}
 \end{figure}
 

@@ -18,7 +18,7 @@ import numpy as np
 from scipy.ndimage import zoom
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from dyna_search.env.instance import build_agent_sparse_tables
+from ag_lns.env.instance import build_agent_sparse_tables
 
 TILE_SPECS: Dict[str, Dict[str, Any]] = {
     "Real-A": {
@@ -78,7 +78,7 @@ TILE_SPECS: Dict[str, Dict[str, Any]] = {
 def build_patches(
     grid_n: int = 40,
     cell_size_m: float = 30.0,
-    out_dir: str = os.path.join("dyna_search", "data"),
+    out_dir: str = os.path.join("ag_lns", "data"),
     cache_dir: str | None = None,
 ) -> None:
     os.makedirs(out_dir, exist_ok=True)
@@ -199,7 +199,7 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("--out-dir", type=str, default=os.path.join("dyna_search", "data"))
+    parser.add_argument("--out-dir", type=str, default=os.path.join("ag_lns", "data"))
     parser.add_argument("--cache-dir", type=str, default=None)
     args = parser.parse_args()
     build_patches(out_dir=args.out_dir, cache_dir=args.cache_dir)

@@ -1,5 +1,5 @@
 """Decoupled Large Neighborhood Search (LNS) Operator Library, Candidate Windows,
-and Shared Acceptance Criterion for DyNA-LNS & Classical ALNS Baselines.
+and Shared Acceptance Criterion for AG-LNS & Classical ALNS Baselines.
 
 All path transitions and effort allocations are strictly mathematical:
   - Op0 (OP_LOCAL_FBA): Incremental window bridge/tail perturbation + FBA-BSRR

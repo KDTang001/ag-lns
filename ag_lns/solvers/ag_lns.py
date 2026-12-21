@@ -1,5 +1,5 @@
 """Unified Decoupled LNS Search Engine for Adaptive-ALNS, Heuristic-ALNS, Random-LNS,
-and Neural/MLP LNS Controllers (`DyNA-LNS`).
+and Neural/MLP LNS Controllers (`AG-LNS`).
 
 Shares identical candidate windows, Op0-Op3 operators, feasibility validation,
 warmstart depth, and two-state acceptance rule across all controllers.
@@ -316,7 +316,7 @@ class RandomLNSPolicy:
         return None
 
 
-def solve_dyna_lns(
+def solve_ag_lns(
     inst: SparseSearchInstance,
     mode: str = "adaptive_alns",
     controller: Optional[Any] = None,
@@ -1040,3 +1040,7 @@ def solve_dyna_lns(
     if tprof is not None:
         metrics["timing_breakdown"] = tprof
     return final_best, history, metrics
+
+
+# Legacy entry point for archived experiments.
+solve_dyna_lns = solve_ag_lns

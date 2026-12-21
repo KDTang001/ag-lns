@@ -1,5 +1,5 @@
 """Complete Stage 3 & Stage 5 Equal-Wall-Clock Benchmark, Multi-Seed Training,
-and Ablation Runner for the DyNA-LNS Controller (`runs/lns_branch/`).
+and Ablation Runner for the AG-LNS Controller (`runs/lns_branch/`).
 
 Covers:
   - `--stage train`: 16-step bootstrapped Semi-MDP PPO for dynamic_gnn, static_gnn, mlp, dynamic_gnn_eff
@@ -16,24 +16,29 @@ if os.name == "nt":
 
 import argparse
 import json
+
+if __package__:
+    from ._result_labels import load_results
+else:
+    from _result_labels import load_results
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 import torch
 
-from dyna_search.env.generators import generate_ma_ospv_instance
-from dyna_search.env.real_dem import (
+from ag_lns.env.generators import generate_ma_ospv_instance
+from ag_lns.env.real_dem import (
     build_real_dem_suite,
     compute_fleet_coordination_metrics,
     evaluate_plan_under_true_los,
 )
-from dyna_search.models.lns_controller import MLPLNSController, NeuralLNSController
-from dyna_search.solvers.baselines import solve_fab_dp
-from dyna_search.solvers.dyna_lns import solve_dyna_lns
-from dyna_search.solvers.feasibility import check_plan_feasibility
-from dyna_search.solvers.lns_ops import OP_COUPLED_PAIR, OP_ESCAPE, OP_LOCAL_FBA, OP_SINGLE_DP
-from dyna_search.training.lns_ppo import LNSPPOConfig, train_lns_ppo
+from ag_lns.models.lns_controller import MLPLNSController, NeuralLNSController
+from ag_lns.solvers.baselines import solve_fab_dp
+from ag_lns.solvers.ag_lns import solve_ag_lns
+from ag_lns.solvers.feasibility import check_plan_feasibility
+from ag_lns.solvers.lns_ops import OP_COUPLED_PAIR, OP_ESCAPE, OP_LOCAL_FBA, OP_SINGLE_DP
+from ag_lns.training.lns_ppo import LNSPPOConfig, train_lns_ppo
 from scripts.run_p1_experiments import _sample_anytime, compute_stats_summary
 
 TRAIN_SEEDS = [101, 202, 303, 404]
@@ -45,7 +50,7 @@ def _warmup_numba() -> None:
         grid_h=10, grid_w=10, horizon=12, num_agents=2, effort_budget=2, seed=1
     )
     solve_fab_dp(w0, max_iters=2, seed=0)
-    solve_dyna_lns(w0, mode="adaptive_alns", max_macro_steps=4, seed=0)
+    solve_ag_lns(w0, mode="adaptive_alns", max_macro_steps=4, seed=0)
 
     w1 = generate_ma_ospv_instance(
         grid_h=12, grid_w=12, horizon=14, num_agents=2, effort_budget=2,
@@ -54,7 +59,7 @@ def _warmup_numba() -> None:
         fov_half_angle_deg=70.0, max_turn_deg=60.0, seed=2,
     )
     solve_fab_dp(w1, max_iters=2, seed=0)
-    solve_dyna_lns(w1, mode="adaptive_alns", max_macro_steps=4, seed=0)
+    solve_ag_lns(w1, mode="adaptive_alns", max_macro_steps=4, seed=0)
 
 
 def build_lns_train_sampler() -> Callable[[int], Any]:
@@ -394,7 +399,7 @@ def _build_main_runners(
     def _lns(mode: str, ctrl: Optional[Any] = None, enabled_ops: Optional[Tuple[int, ...]] = None):
         def _fn(inst, sd):
             lg: List[Tuple[float, float]] = []
-            p, _, meta = solve_dyna_lns(
+            p, _, meta = solve_ag_lns(
                 inst, mode=mode, controller=ctrl, device=device,
                 wall_budget_s=budget_s, dp_warmstart_frac=0.15, tol_max=0.0,
                 enabled_ops=enabled_ops, seed=sd, anytime_log=lg,
@@ -418,7 +423,7 @@ def _build_main_runners(
         def _flat_dyn(inst, sd):
             blind_inst = pair_map[inst.name]
             lg_blind: List[Tuple[float, float]] = []
-            bp, _, meta = solve_dyna_lns(
+            bp, _, meta = solve_ag_lns(
                 blind_inst, mode="neural_dynamic", controller=ctrls["dynamic_gnn"], device=device,
                 wall_budget_s=budget_s, dp_warmstart_frac=0.15, tol_max=0.0,
                 seed=sd, anytime_log=lg_blind,
@@ -437,7 +442,7 @@ def _build_main_runners(
             )
             return ev["raw_plan"], lg_true, meta_out
 
-        runners.insert(4, ("DyNA-LNS (Flat-Terrain)", _flat_dyn))
+        runners.insert(4, ("AG-LNS (Flat-Terrain)", _flat_dyn))
     return runners
 
 
@@ -499,7 +504,7 @@ def run_eval_worker(args: argparse.Namespace) -> None:
             def _abl(name: str, mode: str, ctrl: Optional[Any], eops: Optional[Tuple[int, ...]]):
                 def _fn(inst, sd):
                     lg: List[Tuple[float, float]] = []
-                    p, _, meta = solve_dyna_lns(
+                    p, _, meta = solve_ag_lns(
                         inst, mode=mode, controller=ctrl, device=device,
                         wall_budget_s=b_s, dp_warmstart_frac=0.15, tol_max=0.0,
                         enabled_ops=eops, seed=sd, anytime_log=lg,
@@ -550,7 +555,7 @@ def run_eval_multiseed(args: argparse.Namespace) -> None:
         def _r(mode: str, ctrl: Optional[Any]):
             def _fn(inst, sd):
                 lg: List[Tuple[float, float]] = []
-                p, _, meta = solve_dyna_lns(
+                p, _, meta = solve_ag_lns(
                     inst, mode=mode, controller=ctrl, device=device,
                     wall_budget_s=b_s, dp_warmstart_frac=0.15, tol_max=0.0,
                     seed=sd, anytime_log=lg,
@@ -582,10 +587,10 @@ def run_aggregate_all(args: argparse.Namespace) -> None:
         p = os.path.join(args.out_dir, f"eval_worker_{wid}.json")
         if os.path.exists(p):
             with open(p, encoding="utf-8") as f:
-                merged.update(json.load(f))
+                merged.update(load_results(f))
 
     md: List[str] = [
-        "# DyNA-LNS Controller Evaluation Report (Branch `feat/neural-lns-controller`)\n",
+        "# AG-LNS Controller Evaluation Report\n",
         "> **Scope Note**: All 6 controller classes share the identical `1-sweep / <=15%` DP warmstart, `Op0..Op3` library, `tol_max=0.0` acceptance, and feasibility checks. Target distributions, drift transitions, UAV kinematics, and conical FoV weights remain simulated.\n",
     ]
 
@@ -671,11 +676,11 @@ def run_aggregate_all(args: argparse.Namespace) -> None:
         md.append("| Method | " + " | ".join(f"{t:.2f}s" for t in ck) + " |")
         md.append("| :--- | " + " | ".join([":---:"] * len(ck)) + " |")
         for m, r in s["methods"].items():
-            if m == "DyNA-LNS (Flat-Terrain)":
+            if m == "AG-LNS (Flat-Terrain)":
                 continue
             md.append("| " + m + " | " + " | ".join(f"{v:.5f}" for v in r["anytime_cos"]) + " |")
-        if "DyNA-LNS (Flat-Terrain)" in s["methods"]:
-            fr = s["methods"]["DyNA-LNS (Flat-Terrain)"]
+        if "AG-LNS (Flat-Terrain)" in s["methods"]:
+            fr = s["methods"]["AG-LNS (Flat-Terrain)"]
             md.append(
                 f"\n> **Flat-Terrain Counterfactual**: Raw True-LOS COS = `{fr['cos_at_budget_mean']:.5f}`, "
                 f"Path-Only Resource Re-opt COS = `{fr.get('fixed_path_cos_mean', 0.0):.5f}`, "
@@ -754,7 +759,7 @@ def run_non_neural_gate_worker(args: argparse.Namespace) -> None:
         def _lns(mode: str, tol_max: float):
             def _fn(inst, sd):
                 lg: List[Tuple[float, float]] = []
-                p, _, meta = solve_dyna_lns(
+                p, _, meta = solve_ag_lns(
                     inst, mode=mode, wall_budget_s=budget_s, dp_warmstart_frac=0.15,
                     tol_max=tol_max, seed=sd, anytime_log=lg,
                 )
@@ -792,7 +797,7 @@ def aggregate_non_neural_gate(args: argparse.Namespace) -> None:
         p = os.path.join(args.out_dir, f"gate_worker_{wid}.json")
         if os.path.exists(p):
             with open(p, encoding="utf-8") as f:
-                merged.update(json.load(f))
+                merged.update(load_results(f))
     with open(os.path.join(args.out_dir, "non_neural_gate.json"), "w", encoding="utf-8") as f:
         json.dump(merged, f, indent=2)
 

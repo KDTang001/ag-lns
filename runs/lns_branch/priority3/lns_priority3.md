@@ -1,4 +1,4 @@
-# DyNA-LNS Priority-3 Evaluation Report: Speedup, Op3 Budget Gating & Hybrid Neural-LNS
+# AG-LNS Priority-3 Evaluation Report: Speedup, Op3 Budget Gating & Hybrid Neural-LNS
 
 > **Scope**: Uses unchanged 4-seed checkpoints (`{101, 202, 303, 404}`), Priority-3 vectorized spatial pooling + `plan_ver` caching + shared epoch fields, `op3_mode` gating (`escape_stag_thresh=4, escape_min_rem_frac=0.25`), and stagnation-triggered Hybrid-ALNS (`hybrid_stag_trig=2, hybrid_cooldown=2`). Paired CIs use `B=20,000` bootstrap resamples and exact instance-seed matching (`seed=5000+idx`).
 

@@ -1,13 +1,13 @@
-"""Unit and integration tests for DyNA-LNS decoupled neural large neighborhood search."""
+"""Unit and integration tests for AG-LNS decoupled neural large neighborhood search."""
 from __future__ import annotations
 
 import time
 import numpy as np
 import pytest
 
-from dyna_search.env.generators import generate_ma_ospv_instance
-from dyna_search.env.adjoint import evaluate_cos, optimal_effort_discrete
-from dyna_search.solvers.absrr import (
+from ag_lns.env.generators import generate_ma_ospv_instance
+from ag_lns.env.adjoint import evaluate_cos, optimal_effort_discrete
+from ag_lns.solvers.absrr import (
     LNSWorkspace,
     WallClockBudget,
     construct_dp_warmstart_plan,
@@ -83,7 +83,7 @@ def test_strict_warmstart_accept_deadline(monkeypatch) -> None:
         effort_budget=2,
         seed=808,
     )
-    import dyna_search.solvers.absrr as absrr_mod
+    import ag_lns.solvers.absrr as absrr_mod
 
     clock_t = [100.0]
 
@@ -129,10 +129,10 @@ def test_lns_op2_dual_strip_and_turn_feasibility() -> None:
     tests both (k1->k2) and (k2->k1) orderings on 55-deg turn + depot-locked DEM instances,
     and ensures clean full rollback on rejection."""
     from dataclasses import replace
-    from dyna_search.env.adjoint import compute_survival_factors
-    from dyna_search.solvers.absrr import TimeStratifiedPheromone
-    from dyna_search.solvers.feasibility import check_trajectory_feasibility
-    from dyna_search.solvers.lns_ops import (
+    from ag_lns.env.adjoint import compute_survival_factors
+    from ag_lns.solvers.absrr import TimeStratifiedPheromone
+    from ag_lns.solvers.feasibility import check_trajectory_feasibility
+    from ag_lns.solvers.lns_ops import (
         OP_COUPLED_PAIR,
         CandidateWindow,
         execute_lns_operator,
@@ -204,7 +204,7 @@ def test_lns_op2_dual_strip_and_turn_feasibility() -> None:
 def test_lns_masking_k1_and_depot() -> None:
     """Verify action masks never yield all-False under K=1 or depot-locked horizons,
     Op1 cleanly eliminates W0/W1 aliasing (exactly K targets), and Op3 gets singleton mask."""
-    from dyna_search.solvers.lns_ops import (
+    from ag_lns.solvers.lns_ops import (
         OP_COUPLED_PAIR,
         OP_ESCAPE,
         OP_LOCAL_FBA,
@@ -254,9 +254,9 @@ def test_adaptive_alns_ropke_pisinger_and_budget_stats() -> None:
     """Verify AdaptiveALNSPolicy weight updates (seg_len=8, rho=0.2, p_min=0.03),
     shared acceptance criterion (current_plan vs best_plan), 100% turn feasibility on 55-deg DEM,
     and strict budget/overrun/warmstart timing telemetry."""
-    from dyna_search.solvers.dyna_lns import ALNSConfig, AdaptiveALNSPolicy, solve_dyna_lns
-    from dyna_search.solvers.feasibility import check_trajectory_feasibility
-    from dyna_search.solvers.lns_ops import OP_COUPLED_PAIR, OP_ESCAPE, OP_LOCAL_FBA, OP_SINGLE_DP
+    from ag_lns.solvers.ag_lns import ALNSConfig, AdaptiveALNSPolicy, solve_ag_lns
+    from ag_lns.solvers.feasibility import check_trajectory_feasibility
+    from ag_lns.solvers.lns_ops import OP_COUPLED_PAIR, OP_ESCAPE, OP_LOCAL_FBA, OP_SINGLE_DP
 
     # 1. Deterministic weight-update verification
     cfg = ALNSConfig(seg_len=8, rho=0.2, scores=(10.0, 5.0, 1.0, 0.0), p_min=0.03, stag_escape_thresh=3)
@@ -283,7 +283,7 @@ def test_adaptive_alns_ropke_pisinger_and_budget_stats() -> None:
         max_turn_deg=55.0, seed=920,
     )
     for mode in ("random_lns", "heuristic_alns", "adaptive_alns"):
-        best_p, hist, metrics = solve_dyna_lns(
+        best_p, hist, metrics = solve_ag_lns(
             inst, mode=mode, wall_budget_s=0.45, dp_warmstart_frac=0.15, seed=11,
         )
         assert check_trajectory_feasibility(inst, best_p.paths).feasible
@@ -299,8 +299,8 @@ def test_adaptive_alns_ropke_pisinger_and_budget_stats() -> None:
 
 def test_numba_bounded_turn_reach_matches_python_reference() -> None:
     """Verify Numba bounded_turn_reach_njit matches _bounded_turn_reachable element-for-element."""
-    from dyna_search.solvers._numba_kernels import bounded_bfs_dist_njit, bounded_turn_reach_njit
-    from dyna_search.solvers.absrr import _bounded_bfs_distances, _bounded_turn_reachable
+    from ag_lns.solvers._numba_kernels import bounded_bfs_dist_njit, bounded_turn_reach_njit
+    from ag_lns.solvers.absrr import _bounded_bfs_distances, _bounded_turn_reachable
 
     inst = generate_ma_ospv_instance(
         grid_h=16, grid_w=16, horizon=16, num_agents=2,
@@ -337,7 +337,7 @@ def test_lns_features_q_normalization_and_scale() -> None:
     """Verify normalized q_g eliminates discount/horizon scale drift, static topology cache
     reduces rebuilds, and candidate vectors (u_cand, u_mlp_summary, u_global) stay finite
     and scale-invariant across 16x16 and 48x48 maps."""
-    from dyna_search.models.lns_features import (
+    from ag_lns.models.lns_features import (
         LNS_CAND_DIM,
         LNS_GLOBAL_DIM,
         LNS_MLP_SUMMARY_DIM,
@@ -345,8 +345,8 @@ def test_lns_features_q_normalization_and_scale() -> None:
         extract_candidate_vectors,
         extract_lns_graph_features,
     )
-    from dyna_search.solvers.absrr import TimeStratifiedPheromone
-    from dyna_search.solvers.lns_ops import generate_candidate_windows
+    from ag_lns.solvers.absrr import TimeStratifiedPheromone
+    from ag_lns.solvers.lns_ops import generate_candidate_windows
 
     for n, disc, sd in ((16, 1.0, 951), (16, 0.85, 951), (48, 0.96, 952)):
         inst = generate_ma_ospv_instance(
@@ -393,14 +393,14 @@ def test_controller_equivariance_masking_and_gradients() -> None:
     on varying map scales (16x16 to 36x36), enforce valid masking (Op2 blocked for K=1,
     Op3 singleton target logp=0), and yield finite gradients across all heads + critic."""
     import torch
-    from dyna_search.models.lns_controller import MLPLNSController, NeuralLNSController
-    from dyna_search.models.lns_features import (
+    from ag_lns.models.lns_controller import MLPLNSController, NeuralLNSController
+    from ag_lns.models.lns_features import (
         build_static_lns_cache,
         extract_candidate_vectors,
         extract_lns_graph_features,
     )
-    from dyna_search.solvers.absrr import TimeStratifiedPheromone
-    from dyna_search.solvers.lns_ops import (
+    from ag_lns.solvers.absrr import TimeStratifiedPheromone
+    from ag_lns.solvers.lns_ops import (
         OP_COUPLED_PAIR,
         OP_ESCAPE,
         generate_candidate_windows,
@@ -462,9 +462,9 @@ def test_lns_ppo_chunk_bootstrapping_and_gradients() -> None:
     static H_0 vs dynamic H_m GNN refresh counts, and PPO parameter updates across
     Dynamic-GNN, Static-GNN, and MLP-PPO (both FixedBudget and Eff reward modes)."""
     import torch
-    from dyna_search.models.lns_controller import MLPLNSController, NeuralLNSController
-    from dyna_search.solvers.dyna_lns import solve_dyna_lns
-    from dyna_search.training.lns_ppo import (
+    from ag_lns.models.lns_controller import MLPLNSController, NeuralLNSController
+    from ag_lns.solvers.ag_lns import solve_ag_lns
+    from ag_lns.training.lns_ppo import (
         LNSPPOConfig,
         compute_chunk_gae,
         ppo_update_on_chunks,
@@ -515,7 +515,7 @@ def test_lns_ppo_chunk_bootstrapping_and_gradients() -> None:
         return orig_enc(*args, **kwargs)
 
     gnn_ctrl.encode_spatial = counted_enc  # type: ignore[method-assign]
-    _, _, meta_static = solve_dyna_lns(
+    _, _, meta_static = solve_ag_lns(
         inst, mode="neural_static", controller=gnn_ctrl, device=dev,
         max_macro_steps=10, dp_warmstart_frac=0.15, record_rollout=True, rollout_chunk_len=4, seed=5,
     )
@@ -528,7 +528,7 @@ def test_lns_ppo_chunk_bootstrapping_and_gradients() -> None:
         assert ch["steps"][0]["feats"] is not None
 
     gnn_ctrl.encode_spatial = orig_enc  # restore clean method
-    _, _, meta_dyn = solve_dyna_lns(
+    _, _, meta_dyn = solve_ag_lns(
         inst, mode="neural_dynamic", controller=gnn_ctrl, device=dev,
         max_macro_steps=10, record_rollout=True, rollout_chunk_len=4, reward_mode="efficiency", seed=5,
     )
@@ -542,7 +542,7 @@ def test_lns_ppo_chunk_bootstrapping_and_gradients() -> None:
     ):
         ctrl = ctrl_cls().to(dev)
         opt = torch.optim.AdamW(ctrl.parameters(), lr=3e-4)
-        _, _, meta_r = solve_dyna_lns(
+        _, _, meta_r = solve_ag_lns(
             inst, mode=mode, controller=ctrl, device=dev,
             max_macro_steps=8, record_rollout=True, rollout_chunk_len=4, reward_mode=rmode, seed=7,
         )
@@ -574,11 +574,11 @@ def test_review_fixes_eff_scale_state_and_cache(monkeypatch) -> None:
 
     import torch
 
-    from dyna_search.env.adjoint import backward_adjoint, forward_belief
-    import dyna_search.models.lns_features as lns_feat
-    from dyna_search.models.lns_controller import MLPLNSController, NeuralLNSController
-    from dyna_search.solvers.absrr import TimeStratifiedPheromone, WallClockBudget
-    from dyna_search.solvers.dyna_lns import solve_dyna_lns
+    from ag_lns.env.adjoint import backward_adjoint, forward_belief
+    import ag_lns.models.lns_features as lns_feat
+    from ag_lns.models.lns_controller import MLPLNSController, NeuralLNSController
+    from ag_lns.solvers.absrr import TimeStratifiedPheromone, WallClockBudget
+    from ag_lns.solvers.ag_lns import solve_ag_lns
 
     inst = generate_ma_ospv_instance(
         grid_h=10, grid_w=10, horizon=14, num_agents=2, heterogeneous=True, effort_budget=2, seed=981
@@ -592,7 +592,7 @@ def test_review_fixes_eff_scale_state_and_cache(monkeypatch) -> None:
     plan0 = construct_greedy_initial_plan(inst, polish=True)
     pher.update(plan0)
     feats = lns_feat.extract_lns_graph_features(inst, plan0, pher)
-    from dyna_search.solvers.lns_ops import generate_candidate_windows
+    from ag_lns.solvers.lns_ops import generate_candidate_windows
 
     cands = generate_candidate_windows(inst, plan0)
     u_c, u_m, u_g = lns_feat.extract_candidate_vectors(inst, plan0, pher, cands)
@@ -624,7 +624,7 @@ def test_review_fixes_eff_scale_state_and_cache(monkeypatch) -> None:
         return orig_ext(*args, **kwargs)
 
     monkeypatch.setattr(lns_feat, "extract_candidate_vectors", counted_ext)
-    best_eff, _, meta_eff = solve_dyna_lns(
+    best_eff, _, meta_eff = solve_ag_lns(
         inst,
         mode="neural_dynamic",
         controller=ctrl,
@@ -657,8 +657,8 @@ def test_neural_sampling_reproducible_against_global_torch_rng() -> None:
     """Fix 1 RED->GREEN: Stochastic neural sampling must be pinned to solver seed, independent of global torch RNG."""
     import torch
 
-    from dyna_search.models.lns_controller import MLPLNSController, NeuralLNSController
-    from dyna_search.solvers.dyna_lns import solve_dyna_lns
+    from ag_lns.models.lns_controller import MLPLNSController, NeuralLNSController
+    from ag_lns.solvers.ag_lns import solve_ag_lns
 
     inst = generate_ma_ospv_instance(
         grid_h=12, grid_w=12, horizon=16, num_agents=3, heterogeneous=True, effort_budget=3, seed=991
@@ -669,12 +669,12 @@ def test_neural_sampling_reproducible_against_global_torch_rng() -> None:
         ("mlp_ppo", MLPLNSController(hidden_dim=32).to(dev)),
     ):
         torch.manual_seed(71)
-        p1, _, m1 = solve_dyna_lns(
+        p1, _, m1 = solve_ag_lns(
             inst, mode=mode, controller=ctrl, device=dev,
             max_macro_steps=6, deterministic=False, record_rollout=True, seed=5000,
         )
         torch.manual_seed(72)
-        p2, _, m2 = solve_dyna_lns(
+        p2, _, m2 = solve_ag_lns(
             inst, mode=mode, controller=ctrl, device=dev,
             max_macro_steps=6, deterministic=False, record_rollout=True, seed=5000,
         )
@@ -690,9 +690,9 @@ def test_budget_try_accept_post_feasibility_and_end_timing(monkeypatch) -> None:
     and measure final returned_s after final populate_cache and feasibility verification."""
     import time
 
-    import dyna_search.solvers.absrr as absrr_mod
-    import dyna_search.solvers.dyna_lns as dyna_lns_mod
-    from dyna_search.solvers.absrr import WallClockBudget
+    import ag_lns.solvers.absrr as absrr_mod
+    import ag_lns.solvers.ag_lns as ag_lns_mod
+    from ag_lns.solvers.absrr import WallClockBudget
 
     inst = generate_ma_ospv_instance(
         grid_h=10, grid_w=10, horizon=12, num_agents=2, effort_budget=2, max_turn_deg=60.0, seed=992
@@ -723,17 +723,17 @@ def test_budget_try_accept_post_feasibility_and_end_timing(monkeypatch) -> None:
     assert abs(float(wb.cos_at_budget) - float(init_p.cos)) < 1e-12
     monkeypatch.undo()
 
-    # Check end-to-end returned_s includes final populate_cache time inside solve_dyna_lns
+    # Check end-to-end returned_s includes final populate_cache time inside solve_ag_lns
     clk2 = [200.0]
     monkeypatch.setattr(time, "perf_counter", lambda: clk2[0])
-    orig_pop = dyna_lns_mod.populate_cache
+    orig_pop = ag_lns_mod.populate_cache
 
     def slow_pop(i, p):
         clk2[0] += 0.25
         return orig_pop(i, p)
 
-    monkeypatch.setattr(dyna_lns_mod, "populate_cache", slow_pop)
-    _, _, meta = dyna_lns_mod.solve_dyna_lns(inst, mode="random_lns", max_macro_steps=2, seed=1)
+    monkeypatch.setattr(ag_lns_mod, "populate_cache", slow_pop)
+    _, _, meta = ag_lns_mod.solve_ag_lns(inst, mode="random_lns", max_macro_steps=2, seed=1)
     assert meta["returned_s"] >= 0.25
 
 
@@ -744,8 +744,8 @@ def test_ppo_chunk_boundary_budget_expiry_marks_done_true(monkeypatch) -> None:
 
     import torch
 
-    from dyna_search.models.lns_controller import NeuralLNSController
-    import dyna_search.solvers.dyna_lns as dyna_lns_mod
+    from ag_lns.models.lns_controller import NeuralLNSController
+    import ag_lns.solvers.ag_lns as ag_lns_mod
 
     inst = generate_ma_ospv_instance(
         grid_h=10, grid_w=10, horizon=12, num_agents=2, heterogeneous=True, effort_budget=2, seed=993
@@ -764,7 +764,7 @@ def test_ppo_chunk_boundary_budget_expiry_marks_done_true(monkeypatch) -> None:
         return val + 0.123  # ensure non-zero before fix
 
     monkeypatch.setattr(ctrl_a, "value_only", slow_vo)
-    _, _, m_a = dyna_lns_mod.solve_dyna_lns(
+    _, _, m_a = ag_lns_mod.solve_ag_lns(
         inst, mode="neural_dynamic", controller=ctrl_a, device=dev,
         wall_budget_s=2.0, dp_warmstart_frac=0.15, max_macro_steps=8,
         rollout_chunk_len=4, record_rollout=True, seed=3,
@@ -789,7 +789,7 @@ def test_ppo_chunk_boundary_budget_expiry_marks_done_true(monkeypatch) -> None:
         return out
 
     monkeypatch.setattr(ctrl_b, "act_and_value", slow_av)
-    _, _, m_b = dyna_lns_mod.solve_dyna_lns(
+    _, _, m_b = ag_lns_mod.solve_ag_lns(
         inst, mode="neural_dynamic", controller=ctrl_b, device=dev,
         wall_budget_s=2.0, dp_warmstart_frac=0.15, max_macro_steps=8,
         rollout_chunk_len=4, record_rollout=True, seed=3,
@@ -799,12 +799,12 @@ def test_ppo_chunk_boundary_budget_expiry_marks_done_true(monkeypatch) -> None:
     assert m_b["rollout_chunks"][-1]["bootstrap_value"] == 0.0
 
 
-def test_dyna_lns_profile_timing_breakdown() -> None:
+def test_ag_lns_profile_timing_breakdown() -> None:
     """Verify optional profile_timing captures exact sub-module wall-clock breakdown without breaking default API."""
     import torch
 
-    from dyna_search.models.lns_controller import NeuralLNSController
-    from dyna_search.solvers.dyna_lns import solve_dyna_lns
+    from ag_lns.models.lns_controller import NeuralLNSController
+    from ag_lns.solvers.ag_lns import solve_ag_lns
 
     inst = generate_ma_ospv_instance(
         grid_h=10, grid_w=10, horizon=12, num_agents=2, heterogeneous=True, effort_budget=2, seed=994
@@ -812,10 +812,10 @@ def test_dyna_lns_profile_timing_breakdown() -> None:
     dev = torch.device("cpu")
     ctrl = NeuralLNSController(hidden_dim=16, num_layers=2).to(dev)
 
-    _, _, m_off = solve_dyna_lns(inst, mode="neural_dynamic", controller=ctrl, device=dev, max_macro_steps=4, seed=1)
+    _, _, m_off = solve_ag_lns(inst, mode="neural_dynamic", controller=ctrl, device=dev, max_macro_steps=4, seed=1)
     assert "timing_breakdown" not in m_off
 
-    _, _, m_st = solve_dyna_lns(
+    _, _, m_st = solve_ag_lns(
         inst, mode="neural_static", controller=ctrl, device=dev, max_macro_steps=5, seed=1, profile_timing=True
     )
     tb_st = m_st["timing_breakdown"]
@@ -828,7 +828,7 @@ def test_dyna_lns_profile_timing_breakdown() -> None:
         assert tb_st[k] >= 0.0
     assert tb_st["spatial_pool_s"] > 0.0 and tb_st["policy_head_s"] > 0.0
 
-    _, _, m_dy = solve_dyna_lns(
+    _, _, m_dy = solve_ag_lns(
         inst, mode="neural_dynamic", controller=ctrl, device=dev, max_macro_steps=5, seed=1, profile_timing=True
     )
     assert m_dy["timing_breakdown"]["gnn_encode_calls"] >= 1
@@ -838,8 +838,8 @@ def test_vectorized_pool_matches_reference() -> None:
     """Verify vectorized _pool_candidate_spatial matches reference loop implementation within <1e-6."""
     import torch
 
-    from dyna_search.models.lns_controller import _pool_candidate_spatial
-    from dyna_search.solvers.lns_ops import generate_candidate_windows
+    from ag_lns.models.lns_controller import _pool_candidate_spatial
+    from ag_lns.solvers.lns_ops import generate_candidate_windows
 
     def _ref_pool(H_list, inst, paths, candidates, device):
         G = H_list[0].shape[0]
@@ -894,8 +894,8 @@ def test_vectorized_pool_matches_reference() -> None:
 
 def test_fast_candidate_gen_caches_on_plan_ver(monkeypatch) -> None:
     """Verify generate_candidate_windows is only rebuilt when plan changes (not on rejected moves)."""
-    import dyna_search.solvers.dyna_lns as dl
-    import dyna_search.solvers.lns_ops as lo
+    import ag_lns.solvers.ag_lns as dl
+    import ag_lns.solvers.lns_ops as lo
 
     inst = generate_ma_ospv_instance(
         grid_h=12, grid_w=12, horizon=16, num_agents=3, heterogeneous=True, effort_budget=3, seed=1012
@@ -908,7 +908,7 @@ def test_fast_candidate_gen_caches_on_plan_ver(monkeypatch) -> None:
         return orig(*args, **kwargs)
 
     monkeypatch.setattr(dl, "generate_candidate_windows", counted)
-    _, _, meta = dl.solve_dyna_lns(inst, mode="adaptive_alns", max_macro_steps=16, tol_max=0.0, seed=7)
+    _, _, meta = dl.solve_ag_lns(inst, mode="adaptive_alns", max_macro_steps=16, tol_max=0.0, seed=7)
     n_acc = sum(meta["op_accepts"].values())
     assert calls[0] <= n_acc + 1, f"Expected <= {n_acc + 1} candidate rebuilds, got {calls[0]}"
 
@@ -917,22 +917,22 @@ def test_hybrid_alns_modes_and_op3_budget_gate() -> None:
     """Verify op3_mode gating and low-frequency Hybrid-ALNS controllers (MLP/Static/Dynamic)."""
     import torch
 
-    from dyna_search.models.lns_controller import MLPLNSController, NeuralLNSController
-    from dyna_search.solvers.dyna_lns import solve_dyna_lns
-    from dyna_search.solvers.feasibility import check_plan_feasibility
+    from ag_lns.models.lns_controller import MLPLNSController, NeuralLNSController
+    from ag_lns.solvers.ag_lns import solve_ag_lns
+    from ag_lns.solvers.feasibility import check_plan_feasibility
 
     inst = generate_ma_ospv_instance(
         grid_h=12, grid_w=12, horizon=16, num_agents=3, heterogeneous=True, effort_budget=3,
         max_turn_deg=60.0, seed=1013,
     )
     # 1. op3_mode="disable" never selects Escape
-    _, _, m_no3 = solve_dyna_lns(
+    _, _, m_no3 = solve_ag_lns(
         inst, mode="adaptive_alns", max_macro_steps=20, op3_mode="disable", seed=5
     )
     assert m_no3["op_counts"]["Escape"] == 0
 
     # 2. op3_mode="budget_gated" blocks Escape when remaining budget < escape_min_rem_frac
-    _, _, m_gate = solve_dyna_lns(
+    _, _, m_gate = solve_ag_lns(
         inst, mode="adaptive_alns", max_macro_steps=16, op3_mode="budget_gated",
         escape_stag_thresh=1, escape_min_rem_frac=0.99, wall_budget_s=2.0, seed=5,
     )
@@ -948,12 +948,12 @@ def test_hybrid_alns_modes_and_op3_budget_gate() -> None:
         ("hybrid_alns_gnn", gnn),
     ):
         torch.manual_seed(11)
-        p1, _, m1 = solve_dyna_lns(
+        p1, _, m1 = solve_ag_lns(
             inst, mode=mode, controller=ctrl, device=dev, max_macro_steps=14,
             hybrid_stag_trig=1, hybrid_cooldown=2, op3_mode="budget_gated", seed=123,
         )
         torch.manual_seed(99)
-        p2, _, m2 = solve_dyna_lns(
+        p2, _, m2 = solve_ag_lns(
             inst, mode=mode, controller=ctrl, device=dev, max_macro_steps=14,
             hybrid_stag_trig=1, hybrid_cooldown=2, op3_mode="budget_gated", seed=123,
         )
@@ -969,9 +969,9 @@ def test_hybrid_smdp_rollout_telescoping_and_ppo_update() -> None:
     import math
     import torch
 
-    from dyna_search.models.lns_controller import MLPLNSController, NeuralLNSController
-    from dyna_search.solvers.dyna_lns import solve_dyna_lns
-    from dyna_search.training.lns_ppo import LNSPPOConfig, ppo_update_on_batch
+    from ag_lns.models.lns_controller import MLPLNSController, NeuralLNSController
+    from ag_lns.solvers.ag_lns import solve_ag_lns
+    from ag_lns.training.lns_ppo import LNSPPOConfig, ppo_update_on_batch
 
     inst = generate_ma_ospv_instance(
         grid_h=12, grid_w=12, horizon=16, num_agents=3, heterogeneous=True,
@@ -987,7 +987,7 @@ def test_hybrid_smdp_rollout_telescoping_and_ppo_update() -> None:
         ("hybrid_alns_static", NeuralLNSController(hidden_dim=16, num_layers=2).to(dev)),
         ("hybrid_alns_gnn", NeuralLNSController(hidden_dim=16, num_layers=2).to(dev)),
     ):
-        best, _, meta = solve_dyna_lns(
+        best, _, meta = solve_ag_lns(
             inst,
             mode=mode,
             controller=ctrl,
@@ -1037,9 +1037,9 @@ def test_hybrid_smdp_rollout_telescoping_and_ppo_update() -> None:
 
 def test_factorized_alns_2x2_crn_and_diversity() -> None:
     """Verify 2x2 factorized_alns (UU/AU/UA/AA) disables Op3, uses CRN, matches true COS, and logs diversity."""
-    from dyna_search.env.adjoint import evaluate_cos
-    from dyna_search.solvers.dyna_lns import solve_dyna_lns
-    from dyna_search.solvers.feasibility import check_plan_feasibility
+    from ag_lns.env.adjoint import evaluate_cos
+    from ag_lns.solvers.ag_lns import solve_ag_lns
+    from ag_lns.solvers.feasibility import check_plan_feasibility
 
     inst = generate_ma_ospv_instance(
         grid_h=12, grid_w=12, horizon=16, num_agents=3, heterogeneous=True,
@@ -1048,7 +1048,7 @@ def test_factorized_alns_2x2_crn_and_diversity() -> None:
     draws = np.random.default_rng(777).random((16, 3))
     warms = []
     for op_s, tgt_s in (("uniform", "uniform"), ("adaptive", "uniform"), ("uniform", "adaptive"), ("adaptive", "adaptive")):
-        p, h, m = solve_dyna_lns(
+        p, h, m = solve_ag_lns(
             inst, mode="factorized_alns", op_sel=op_s, tgt_sel=tgt_s, temp_sel="uniform",
             op3_mode="disable", crn_draws=draws, max_macro_steps=16,
             track_diversity=True, seed=55,
@@ -1066,16 +1066,16 @@ def test_factorized_alns_2x2_crn_and_diversity() -> None:
 
 def test_wo_adjoint_guidance_keeps_true_cos_scoring() -> None:
     """Verify use_adjoint_q=False keeps exact true COS scoring (no corrupted q=1 COS)."""
-    from dyna_search.env.adjoint import evaluate_cos
-    from dyna_search.solvers.dyna_lns import solve_dyna_lns
-    from dyna_search.solvers.feasibility import check_plan_feasibility
+    from ag_lns.env.adjoint import evaluate_cos
+    from ag_lns.solvers.ag_lns import solve_ag_lns
+    from ag_lns.solvers.feasibility import check_plan_feasibility
 
     for disc in (1.0, 0.96):
         inst = generate_ma_ospv_instance(
             grid_h=10, grid_w=10, horizon=14, num_agents=2, heterogeneous=True,
             effort_budget=2, discount=disc, seed=1032,
         )
-        p, h, m = solve_dyna_lns(
+        p, h, m = solve_ag_lns(
             inst, mode="factorized_alns", op_sel="uniform", tgt_sel="uniform", temp_sel="uniform",
             op3_mode="disable", use_adjoint_q=False, max_macro_steps=12, seed=19,
         )
@@ -1087,19 +1087,19 @@ def test_wo_adjoint_guidance_keeps_true_cos_scoring() -> None:
 
 def test_incremental_vs_full_eval_exact_equivalence() -> None:
     """Verify use_incremental_eval=True and False yield bit-close identical trajectories & COS."""
-    from dyna_search.env.adjoint import evaluate_cos
-    from dyna_search.solvers.dyna_lns import solve_dyna_lns
+    from ag_lns.env.adjoint import evaluate_cos
+    from ag_lns.solvers.ag_lns import solve_ag_lns
 
     for disc in (1.0, 0.96):
         inst = generate_ma_ospv_instance(
             grid_h=12, grid_w=12, horizon=18, num_agents=3, heterogeneous=True,
             effort_budget=3, discount=disc, max_turn_deg=60.0, seed=1033,
         )
-        p_inc, h_inc, m_inc = solve_dyna_lns(
+        p_inc, h_inc, m_inc = solve_ag_lns(
             inst, mode="factorized_alns", op_sel="uniform", tgt_sel="uniform", temp_sel="uniform",
             op3_mode="disable", use_incremental_eval=True, max_macro_steps=18, seed=42,
         )
-        p_full, h_full, m_full = solve_dyna_lns(
+        p_full, h_full, m_full = solve_ag_lns(
             inst, mode="factorized_alns", op_sel="uniform", tgt_sel="uniform", temp_sel="uniform",
             op3_mode="disable", use_incremental_eval=False, max_macro_steps=18, seed=42,
         )

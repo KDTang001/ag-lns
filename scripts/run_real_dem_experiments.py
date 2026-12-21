@@ -21,7 +21,7 @@ import numpy as np
 from scipy.stats import friedmanchisquare, rankdata, wilcoxon
 import torch
 
-from dyna_search.env.real_dem import (
+from ag_lns.env.real_dem import (
     REAL_DEM_GROUP_CONFIGS,
     build_real_dem_suite,
     compute_fleet_coordination_metrics,
@@ -29,12 +29,12 @@ from dyna_search.env.real_dem import (
     generate_real_dem_pair,
     load_real_dem_manifest,
 )
-from dyna_search.models.gnn import DynamicSearchGNN, StaticNGASPNet
-from dyna_search.solvers.absrr import (
+from ag_lns.models.gnn import DynamicSearchGNN, StaticNGASPNet
+from ag_lns.solvers.absrr import (
     solve_perturbative_aco,
     solve_random_perturb_repair,
 )
-from dyna_search.solvers.baselines import (
+from ag_lns.solvers.baselines import (
     solve_acs,
     solve_cmv,
     solve_dacs,
@@ -43,8 +43,8 @@ from dyna_search.solvers.baselines import (
     solve_greedy_vis,
     solve_pdg,
 )
-from dyna_search.solvers.dyna_solver import solve_dyna_search, solve_ngasp
-from dyna_search.solvers.feasibility import check_plan_feasibility
+from ag_lns.solvers.dyna_solver import solve_dyna_search, solve_ngasp
+from ag_lns.solvers.feasibility import check_plan_feasibility
 
 
 TERRAIN = "DyNA-Search (Ours)"
@@ -537,7 +537,7 @@ def run_aggregate(args) -> None:
     lines: List[str] = [
         "# Simulated search on Mapzen elevation data",
         "",
-        "The [manifest](../../dyna_search/data/real_dem_manifest.json) identifies the AWS Skadi tiles, "
+        "The [manifest](../../ag_lns/data/real_dem_manifest.json) identifies the AWS Skadi tiles, "
         "compressed-file hashes and crop coordinates. [Mapzen](https://github.com/tilezen/joerd/blob/master/docs/data-sources.md) "
         "combines elevation sources. Individual crop lineage is unverified. The 40 × 40 grids use nominal 30 m spacing. "
         "Target motion, sensing and aircraft motion are simulated.",

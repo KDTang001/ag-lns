@@ -17,7 +17,7 @@
 
 \hypersetup{
   hidelinks,
-  pdftitle={DyNA-LNS: Adjoint-Guided Large Neighborhood Search for Cooperative Detection of a Moving Target},
+  pdftitle={AG-LNS: Adjoint-Guided Large Neighborhood Search for Cooperative Detection of a Moving Target},
   pdfauthor={First Author}
 }
 
@@ -71,10 +71,10 @@
 \let\WriteBookmarks\relax
 \let\printorcid\relax
 
-\shorttitle{DyNA-LNS for Cooperative Moving-Target Search}
+\shorttitle{AG-LNS for Cooperative Moving-Target Search}
 \shortauthors{First Author et~al.}
 
-\title[mode = title]{DyNA-LNS: Adjoint-Guided Large Neighborhood Search for Cooperative Detection of a Moving Target}
+\title[mode = title]{AG-LNS: Adjoint-Guided Large Neighborhood Search for Cooperative Detection of a Moving Target}
 
 \author[1]{First Author}
 \cormark[1]
@@ -95,7 +95,7 @@ Placeholder abstract pending completion of the main manuscript sections.
 \item Exact window scoring matches full-horizon evaluation at a 5.64--11.77$\times$ speedup.
 \item With fixed cell and remaining plan, adjoints yield optimal per-step effort splits.
 \item Exact adjoint gains enable monotonic single-step trajectory repair.
-\item Uniform DyNA-LNS exceeds FAB-DP in mean detection probability on 10 of 12 suites.
+\item Uniform AG-LNS exceeds FAB-DP in mean detection probability on 10 of 12 suites.
 \item Adaptive and neural selectors offer no statistically significant edge over uniform.
 \end{highlights}
 
@@ -108,7 +108,7 @@ Moving-target search \sep Adjoint sensitivity \sep Large neighborhood search \se
 \input{sections/01_introduction}
 \input{sections/02_related_work}
 \input{sections/03_formulation_adjoint}
-\input{sections/04_dyna_lns_algorithm}
+\input{sections/04_ag_lns_algorithm}
 \input{sections/05_experimental_setup}
 \input{sections/06_results}
 \input{sections/07_discussion_conclusion}
@@ -127,7 +127,7 @@ Moving-target search \sep Adjoint sensitivity \sep Large neighborhood search \se
 [Placeholder: authors to complete the competing-interest declaration prior to submission. Do not pre-declare the absence of conflicts before author confirmation.]
 
 \section*{Data and code availability}
-Source code, frozen Stage~1--3 evaluation outputs (JSON/NPZ logs, verified $15/15$ exact MILP bounds, unified CSV tables, and publication figure/table scripts), and automated unit tests (65 passing tests) are maintained on branch \path{feat/neural-lns-controller} of the project repository [authors to insert public archive DOI or anonymized link if double-anonymized review is required]. Mapzen Terrain Tiles (Skadi 1-arc-second HGT) provenance, URLs, and SHA-256 digests are recorded in \path{dyna_search/data/real_dem_manifest.json}; all target priors, drift fields, sensing weights, and UAV kinematics are simulated.
+Source code, frozen Stage~1--3 evaluation outputs (JSON/NPZ logs, verified $15/15$ exact MILP bounds, unified CSV tables, and publication figure/table scripts), and automated unit tests are maintained on branch \path{main} of the project repository [authors to insert public archive DOI or anonymized link if double-anonymized review is required]. Mapzen Terrain Tiles (Skadi 1-arc-second HGT) provenance, URLs, and SHA-256 digests are recorded in \path{ag_lns/data/real_dem_manifest.json}; all target priors, drift fields, sensing weights, and UAV kinematics are simulated.
 
 \printcredits
 

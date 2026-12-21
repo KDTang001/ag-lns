@@ -17,8 +17,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from dyna_search.env.generators import generate_ma_ospv_instance
-from dyna_search.solvers.exact_milp import solve_exact_milp
+from ag_lns.env.generators import generate_ma_ospv_instance
+from ag_lns.solvers.exact_milp import solve_exact_milp
 
 
 def _solve_one(task):

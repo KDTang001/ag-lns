@@ -6,12 +6,12 @@ import numpy as np
 import pytest
 import torch
 
-from dyna_search.env.generators import generate_ma_ospv_instance
-from dyna_search.env.adjoint import evaluate_cos
-from dyna_search.models.gnn import DynamicSearchGNN
-from dyna_search.solvers.dyna_solver import solve_dyna_search
-from dyna_search.solvers.exact_milp import solve_exact_milp
-from dyna_search.training.ppo import PPOConfig, ppo_update_on_batch
+from ag_lns.env.generators import generate_ma_ospv_instance
+from ag_lns.env.adjoint import evaluate_cos
+from ag_lns.models.gnn import DynamicSearchGNN
+from ag_lns.solvers.dyna_solver import solve_dyna_search
+from ag_lns.solvers.exact_milp import solve_exact_milp
+from ag_lns.training.ppo import PPOConfig, ppo_update_on_batch
 
 
 def _bruteforce_optimal_cos(inst) -> float:
@@ -160,10 +160,10 @@ def test_ablation_deconfounding_cmv_backward_and_ngasp_smooth_dem():
     2. use_adjoint_q=False still executes symmetric backward repair sweeps (Numba & Python parity).
     3. StaticNGASPNet REINFORCE supports unified 2.5D DEM + smooth max_turn_deg rollouts.
     """
-    import dyna_search.solvers.baselines as base_mod
-    from dyna_search.models.gnn import StaticNGASPNet
-    from dyna_search.solvers.absrr import construct_greedy_initial_plan, fba_bsrr_window
-    from dyna_search.training.ppo import train_ngasp_reinforce
+    import ag_lns.solvers.baselines as base_mod
+    from ag_lns.models.gnn import StaticNGASPNet
+    from ag_lns.solvers.absrr import construct_greedy_initial_plan, fba_bsrr_window
+    from ag_lns.training.ppo import train_ngasp_reinforce
 
     inst = generate_ma_ospv_instance(
         grid_h=12, grid_w=12, horizon=18, num_agents=2, heterogeneous=True,

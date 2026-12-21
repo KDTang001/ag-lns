@@ -23,13 +23,13 @@ import numpy as np
 from scipy.stats import friedmanchisquare, wilcoxon
 import torch
 
-from dyna_search.env.generators import generate_ma_ospv_instance
-from dyna_search.env.real_dem import build_real_dem_suite
-from dyna_search.models.lns_controller import MLPLNSController, NeuralLNSController
-from dyna_search.solvers.baselines import solve_fab_dp
-from dyna_search.solvers.dyna_lns import solve_dyna_lns
-from dyna_search.solvers.feasibility import check_plan_feasibility
-from dyna_search.solvers.lns_ops import (
+from ag_lns.env.generators import generate_ma_ospv_instance
+from ag_lns.env.real_dem import build_real_dem_suite
+from ag_lns.models.lns_controller import MLPLNSController, NeuralLNSController
+from ag_lns.solvers.baselines import solve_fab_dp
+from ag_lns.solvers.ag_lns import solve_ag_lns
+from ag_lns.solvers.feasibility import check_plan_feasibility
+from ag_lns.solvers.lns_ops import (
     OP_COUPLED_PAIR,
     OP_ESCAPE,
     OP_LOCAL_FBA,
@@ -204,7 +204,7 @@ def run_nonneural_ablation_worker(args: argparse.Namespace) -> None:
         def _alns(mode: str, eops: Optional[Tuple[int, ...]] = None, bud=b_s):
             def _fn(inst, sd):
                 lg: List[Tuple[float, float]] = []
-                p, _, meta = solve_dyna_lns(
+                p, _, meta = solve_ag_lns(
                     inst, mode=mode, wall_budget_s=bud, dp_warmstart_frac=0.15,
                     tol_max=0.0, enabled_ops=eops, seed=sd, anytime_log=lg,
                 )
@@ -264,7 +264,7 @@ def run_fixedstep_seed_worker(args: argparse.Namespace) -> None:
 
         def _mk_fixed(mode: str, ctrl: Optional[Any] = None, det: bool = False):
             def _fn(inst, sd):
-                p, _, meta = solve_dyna_lns(
+                p, _, meta = solve_ag_lns(
                     inst, mode=mode, controller=ctrl, device=device,
                     wall_budget_s=None, max_macro_steps=n_macros,
                     tol_max=0.0, seed=sd, deterministic=det,
@@ -291,7 +291,7 @@ def run_fixedstep_seed_worker(args: argparse.Namespace) -> None:
         def _mk_eq(mode: str, ctrl: Optional[Any] = None, det: bool = False):
             def _fn(inst, sd):
                 lg: List[Tuple[float, float]] = []
-                p, _, meta = solve_dyna_lns(
+                p, _, meta = solve_ag_lns(
                     inst, mode=mode, controller=ctrl, device=device,
                     wall_budget_s=b_s, dp_warmstart_frac=0.15,
                     tol_max=0.0, seed=sd, anytime_log=lg, deterministic=det,
@@ -333,7 +333,7 @@ def run_timing_profile_worker(args: argparse.Namespace) -> None:
     # Explicit GPU warmup before timed runs so cold cuBLAS kernels are excluded
     w_inst = suites["Vortex25_2s"]["instances"][0]
     for m_k, mode in (("mlp", "mlp_ppo"), ("static_gnn", "neural_static"), ("dynamic_gnn", "neural_dynamic")):
-        solve_dyna_lns(w_inst, mode=mode, controller=ctrls[m_k], device=device, max_macro_steps=3, seed=0, profile_timing=True)
+        solve_ag_lns(w_inst, mode=mode, controller=ctrls[m_k], device=device, max_macro_steps=3, seed=0, profile_timing=True)
 
     n_inst = 1 if args.smoke else 5
     prof_suites = ("Vortex25_2s", "Real-A_2s", "Smooth64_5s")
@@ -359,7 +359,7 @@ def run_timing_profile_worker(args: argparse.Namespace) -> None:
         for mname, mode, ctrl in methods:
             rows = []
             for idx, inst in enumerate(insts):
-                _, _, meta = solve_dyna_lns(
+                _, _, meta = solve_ag_lns(
                     inst, mode=mode, controller=ctrl, device=device,
                     wall_budget_s=b_s, dp_warmstart_frac=0.15, tol_max=0.0,
                     seed=5000 + idx, profile_timing=True,
@@ -385,7 +385,7 @@ def run_timing_profile_worker(args: argparse.Namespace) -> None:
 
 def run_aggregate(args: argparse.Namespace) -> None:
     md: List[str] = [
-        "# DyNA-LNS Priority-2 Diagnostics & Non-Neural Operator Ablation Report\n",
+        "# AG-LNS Priority-2 Diagnostics & Non-Neural Operator Ablation Report\n",
         "> **Scope**: Diagnoses using existing post-fix codebase (`311b11c` + `profile_timing`) and unchanged 4-seed checkpoints (`{101, 202, 303, 404}`). Paired CIs use `B=20,000` bootstrap resamples.\n",
     ]
     summary: Dict[str, Any] = {}

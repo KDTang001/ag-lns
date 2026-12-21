@@ -1,11 +1,11 @@
 """End-to-end smoke tests for DynamicSearchGNN, StaticNGASPNet, DyNA-Search, and PPO update."""
 import torch
 
-from dyna_search.env.generators import generate_ma_ospv_instance
-from dyna_search.env.adjoint import evaluate_cos
-from dyna_search.models.gnn import DynamicSearchGNN, StaticNGASPNet
-from dyna_search.solvers.dyna_solver import solve_dyna_search, solve_ngasp
-from dyna_search.training.ppo import PPOConfig, ppo_update_on_records, train_ngasp_reinforce
+from ag_lns.env.generators import generate_ma_ospv_instance
+from ag_lns.env.adjoint import evaluate_cos
+from ag_lns.models.gnn import DynamicSearchGNN, StaticNGASPNet
+from ag_lns.solvers.dyna_solver import solve_dyna_search, solve_ngasp
+from ag_lns.training.ppo import PPOConfig, ppo_update_on_records, train_ngasp_reinforce
 
 
 def test_dyna_search_gnn_and_ppo_step():

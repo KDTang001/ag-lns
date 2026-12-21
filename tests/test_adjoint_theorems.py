@@ -7,8 +7,8 @@ import pytest
 import torch
 from scipy.optimize import minimize
 
-from dyna_search.env.generators import generate_ma_ospv_instance, generate_ngasp_suite_instance
-from dyna_search.env.adjoint import (
+from ag_lns.env.generators import generate_ma_ospv_instance, generate_ngasp_suite_instance
+from ag_lns.env.adjoint import (
     compute_survival_factors,
     forward_belief,
     backward_adjoint,

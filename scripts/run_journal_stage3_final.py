@@ -5,7 +5,7 @@ Unified protocol:
   - Identical host, OMP_NUM_THREADS=1, MKL_NUM_THREADS=1, OPENBLAS_NUM_THREADS=1
   - Explicit Numba + CUDA warmup before any timed solves
   - 12 suites (including Real-B 4s + unseen Vortex25_Fresh_2s & DEM25_Fresh_2s)
-  - 15 methods (External, Strong Opt, Original Repo, New LNS Framework, Learned Controls)
+  - 14 paper methods plus a historical solver retained for archive reproduction
   - Non-neural stochastic solvers use R=3 solve seeds (aggregated per instance);
     CMV is deterministic (R=1); neural methods use 4 independent training seeds.
   - Logs 25-point anytime curves, returned_s, overrun_s, feasibility, max_turn_deg, coordination.
@@ -26,26 +26,26 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import numpy as np
 import torch
 
-from dyna_search.env.adjoint import evaluate_cos
-from dyna_search.env.generators import generate_ma_ospv_instance
-from dyna_search.env.real_dem import (
+from ag_lns.env.adjoint import evaluate_cos
+from ag_lns.env.generators import generate_ma_ospv_instance
+from ag_lns.env.real_dem import (
     build_real_dem_suite,
     compute_fleet_coordination_metrics,
     evaluate_plan_under_true_los,
 )
-from dyna_search.models.gnn import DynamicSearchGNN, StaticNGASPNet
-from dyna_search.models.lns_controller import MLPLNSController, NeuralLNSController
-from dyna_search.solvers.absrr import solve_perturbative_aco
-from dyna_search.solvers.baselines import (
+from ag_lns.models.gnn import DynamicSearchGNN, StaticNGASPNet
+from ag_lns.models.lns_controller import MLPLNSController, NeuralLNSController
+from ag_lns.solvers.absrr import solve_perturbative_aco
+from ag_lns.solvers.baselines import (
     solve_cmv,
     solve_dacs,
     solve_fab_dp,
     solve_fab_pointwise,
 )
-from dyna_search.solvers.dyna_lns import solve_dyna_lns
-from dyna_search.solvers.dyna_solver import solve_dyna_search, solve_ngasp
-from dyna_search.solvers.feasibility import check_plan_feasibility
-from dyna_search.solvers.lns_ops import OP_NAMES
+from ag_lns.solvers.ag_lns import solve_ag_lns
+from ag_lns.solvers.dyna_solver import solve_dyna_search, solve_ngasp
+from ag_lns.solvers.feasibility import check_plan_feasibility
+from ag_lns.solvers.lns_ops import OP_NAMES
 from scripts.run_lns_benchmarks import (
     TRAIN_SEEDS,
     _warmup_numba,
@@ -78,7 +78,7 @@ NONNEURAL_METHODS = (
     "Unguided A-BSRR",
     "Random-LNS (No-Op3)",
     "Heuristic-ALNS (No-Op3)",
-    "Frozen DyNA-LNS (UU)",
+    "AG-LNS (UU)",
 )
 
 LEGACY_NEURAL_METHODS = (
@@ -164,7 +164,7 @@ def _warmup_all(device: torch.device, dyna_m: Optional[DynamicSearchGNN] = None,
     if ng_m is not None:
         solve_ngasp(w, ng_m, device, num_iters=2, num_ants=2, seed=0)
     if hyb_m is not None:
-        solve_dyna_lns(w, mode="hybrid_alns_gnn", controller=hyb_m, device=device, max_macro_steps=4, op3_mode="disable", hybrid_stag_trig=1, hybrid_cooldown=1, seed=0)
+        solve_ag_lns(w, mode="hybrid_alns_gnn", controller=hyb_m, device=device, max_macro_steps=4, op3_mode="disable", hybrid_stag_trig=1, hybrid_cooldown=1, seed=0)
 
 
 def _eval_runner_on_suite(
@@ -263,7 +263,7 @@ def _make_nonneural_fn(method: str, b_s: float, device: torch.device):
     if method == "Adaptive-ALNS (Full)":
         def _fn(inst, sd):
             lg: List[Tuple[float, float]] = []
-            p, _, meta = solve_dyna_lns(inst, mode="adaptive_alns", wall_budget_s=b_s, dp_warmstart_frac=0.15, tol_max=0.0, op3_mode="allow", seed=sd, anytime_log=lg)
+            p, _, meta = solve_ag_lns(inst, mode="adaptive_alns", wall_budget_s=b_s, dp_warmstart_frac=0.15, tol_max=0.0, op3_mode="allow", seed=sd, anytime_log=lg)
             return p, lg, meta
         return _fn
     if method == "Unguided A-BSRR":
@@ -277,19 +277,19 @@ def _make_nonneural_fn(method: str, b_s: float, device: torch.device):
     if method == "Random-LNS (No-Op3)":
         def _fn(inst, sd):
             lg: List[Tuple[float, float]] = []
-            p, _, meta = solve_dyna_lns(inst, mode="random_lns", wall_budget_s=b_s, dp_warmstart_frac=0.15, tol_max=0.0, op3_mode="disable", seed=sd, anytime_log=lg)
+            p, _, meta = solve_ag_lns(inst, mode="random_lns", wall_budget_s=b_s, dp_warmstart_frac=0.15, tol_max=0.0, op3_mode="disable", seed=sd, anytime_log=lg)
             return p, lg, meta
         return _fn
     if method == "Heuristic-ALNS (No-Op3)":
         def _fn(inst, sd):
             lg: List[Tuple[float, float]] = []
-            p, _, meta = solve_dyna_lns(inst, mode="heuristic_alns", wall_budget_s=b_s, dp_warmstart_frac=0.15, tol_max=0.0, op3_mode="disable", seed=sd, anytime_log=lg)
+            p, _, meta = solve_ag_lns(inst, mode="heuristic_alns", wall_budget_s=b_s, dp_warmstart_frac=0.15, tol_max=0.0, op3_mode="disable", seed=sd, anytime_log=lg)
             return p, lg, meta
         return _fn
-    if method == "Frozen DyNA-LNS (UU)":
+    if method == "AG-LNS (UU)":
         def _fn(inst, sd):
             lg: List[Tuple[float, float]] = []
-            p, _, meta = solve_dyna_lns(inst, mode="factorized_alns", op_sel="uniform", tgt_sel="uniform", temp_sel="uniform", wall_budget_s=b_s, dp_warmstart_frac=0.15, tol_max=0.0, op3_mode="disable", seed=sd, anytime_log=lg)
+            p, _, meta = solve_ag_lns(inst, mode="factorized_alns", op_sel="uniform", tgt_sel="uniform", temp_sel="uniform", wall_budget_s=b_s, dp_warmstart_frac=0.15, tol_max=0.0, op3_mode="disable", seed=sd, anytime_log=lg)
             return p, lg, meta
         return _fn
     raise ValueError(method)
@@ -388,7 +388,7 @@ def run_hybrid_seed_worker(args: argparse.Namespace) -> None:
         for mname, _, mode in specs:
             def _fn(inst, sd, bud=b_s, md=mode, ct=ctrls[mname]):
                 lg: List[Tuple[float, float]] = []
-                p, _, meta = solve_dyna_lns(inst, mode=md, controller=ct, device=device, wall_budget_s=bud, dp_warmstart_frac=0.15, tol_max=0.0, op3_mode="disable", hybrid_stag_trig=2, hybrid_cooldown=2, seed=sd, anytime_log=lg)
+                p, _, meta = solve_ag_lns(inst, mode=md, controller=ct, device=device, wall_budget_s=bud, dp_warmstart_frac=0.15, tol_max=0.0, op3_mode="disable", hybrid_stag_trig=2, hybrid_cooldown=2, seed=sd, anytime_log=lg)
                 return p, lg, meta
             t0 = time.perf_counter()
             out["methods"][mname][sname] = _eval_runner_on_suite(sname, cfg["instances"], b_s, mname, _fn, reps=1, is_real=bool(cfg["is_real"]))
@@ -415,9 +415,9 @@ def run_extras_worker(args: argparse.Namespace) -> None:
             rows = []
             for idx, (real_inst, blind_inst) in enumerate(pairs):
                 sd = 5000 + idx
-                # DEM-aware vs Flat-blind for Frozen DyNA-LNS (UU), FAB-DP, and CMV
-                p_uu_dem, _, _ = solve_dyna_lns(real_inst, mode="factorized_alns", op_sel="uniform", tgt_sel="uniform", temp_sel="uniform", wall_budget_s=bud, op3_mode="disable", seed=sd)
-                p_uu_flt, _, _ = solve_dyna_lns(blind_inst, mode="factorized_alns", op_sel="uniform", tgt_sel="uniform", temp_sel="uniform", wall_budget_s=bud, op3_mode="disable", seed=sd)
+                # DEM-aware vs Flat-blind for AG-LNS (UU), FAB-DP, and CMV
+                p_uu_dem, _, _ = solve_ag_lns(real_inst, mode="factorized_alns", op_sel="uniform", tgt_sel="uniform", temp_sel="uniform", wall_budget_s=bud, op3_mode="disable", seed=sd)
+                p_uu_flt, _, _ = solve_ag_lns(blind_inst, mode="factorized_alns", op_sel="uniform", tgt_sel="uniform", temp_sel="uniform", wall_budget_s=bud, op3_mode="disable", seed=sd)
                 ev_uu = evaluate_plan_under_true_los(real_inst, blind_inst, p_uu_flt)
 
                 p_fb_dem, _ = solve_fab_dp(real_inst, max_iters=10, seed=sd, wall_budget_s=bud)
@@ -473,7 +473,7 @@ def run_extras_worker(args: argparse.Namespace) -> None:
             "archived_methods": arch_m,
             "new_methods": {},
         }
-        for mname in ("Classical FAB-DP", "Adaptive-ALNS (Full)", "Frozen DyNA-LNS (UU)"):
+        for mname in ("Classical FAB-DP", "Adaptive-ALNS (Full)", "AG-LNS (UU)"):
             scores, times_l, feas_l = [], [], []
             for idx, inst in enumerate(insts):
                 rep_sc, rep_t = [], []
@@ -483,9 +483,9 @@ def run_extras_worker(args: argparse.Namespace) -> None:
                     if mname == "Classical FAB-DP":
                         p, _ = solve_fab_dp(inst, max_iters=12, seed=sd)
                     elif mname == "Adaptive-ALNS (Full)":
-                        p, _, _ = solve_dyna_lns(inst, mode="adaptive_alns", max_macro_steps=32, op3_mode="allow", seed=sd)
+                        p, _, _ = solve_ag_lns(inst, mode="adaptive_alns", max_macro_steps=32, op3_mode="allow", seed=sd)
                     else:
-                        p, _, _ = solve_dyna_lns(inst, mode="factorized_alns", op_sel="uniform", tgt_sel="uniform", temp_sel="uniform", max_macro_steps=32, op3_mode="disable", seed=sd)
+                        p, _, _ = solve_ag_lns(inst, mode="factorized_alns", op_sel="uniform", tgt_sel="uniform", temp_sel="uniform", max_macro_steps=32, op3_mode="disable", seed=sd)
                     dt = time.perf_counter() - t0
                     rep_sc.append(float(p.cos))
                     rep_t.append(dt)
@@ -511,8 +511,8 @@ def run_extras_worker(args: argparse.Namespace) -> None:
     traj_bundle: Dict[str, Any] = {}
     for grp in ("Real-A", "Real-B", "Real-C"):
         real_inst, blind_inst = build_real_dem_suite(grp)[0]  # crop 0, scenario 0
-        p_uu_dem, _, _ = solve_dyna_lns(real_inst, mode="factorized_alns", op_sel="uniform", tgt_sel="uniform", temp_sel="uniform", wall_budget_s=4.0, op3_mode="disable", seed=5000)
-        p_uu_flt, _, _ = solve_dyna_lns(blind_inst, mode="factorized_alns", op_sel="uniform", tgt_sel="uniform", temp_sel="uniform", wall_budget_s=4.0, op3_mode="disable", seed=5000)
+        p_uu_dem, _, _ = solve_ag_lns(real_inst, mode="factorized_alns", op_sel="uniform", tgt_sel="uniform", temp_sel="uniform", wall_budget_s=4.0, op3_mode="disable", seed=5000)
+        p_uu_flt, _, _ = solve_ag_lns(blind_inst, mode="factorized_alns", op_sel="uniform", tgt_sel="uniform", temp_sel="uniform", wall_budget_s=4.0, op3_mode="disable", seed=5000)
         ev_uu = evaluate_plan_under_true_los(real_inst, blind_inst, p_uu_flt)
         p_fab, _ = solve_fab_dp(real_inst, max_iters=10, seed=5000, wall_budget_s=4.0)
         p_cmv = solve_cmv(real_inst, competitive=True)

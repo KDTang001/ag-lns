@@ -2,7 +2,7 @@
 
 Reads strictly from FROZEN data in `runs/paper_final/` (zero new experiments,
 zero mutation of `runs/paper_final/`). Produces:
-  - fig0_framework_schematic.pdf  (overall DyNA-LNS architecture schematic)
+  - fig0_framework_schematic.pdf  (overall AG-LNS architecture schematic)
   - fig1_anytime_curves.pdf       (larger print-legible fonts)
   - fig2_paired_forest.pdf        (larger print-legible fonts, clear panel titles)
   - fig3_component_ablation.pdf   (larger fonts, crop-level/microbench clarity)
@@ -16,7 +16,11 @@ if os.name == "nt":
     os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 
 import csv
-import json
+
+if __package__:
+    from ._result_labels import load_results
+else:
+    from _result_labels import load_results
 
 import matplotlib
 matplotlib.use("Agg")
@@ -137,7 +141,7 @@ def build_fig0_schematic() -> None:
     # Top title strip
     ax.text(
         5.3, 4.82,
-        "DyNA-LNS Framework: Exact Sparse Adjoint Evaluation and Turn-Constrained Multi-Neighborhood Search",
+        "AG-LNS Framework: Exact Sparse Adjoint Evaluation and Turn-Constrained Multi-Neighborhood Search",
         ha="center", va="center", fontsize=10.4, fontweight="bold", color="#102a43",
     )
 
@@ -294,18 +298,18 @@ def _load_stage3_anytime():
     import glob
     data = {s: {} for s in ALL_FINAL_SUITES}
     for fp in sorted(glob.glob(os.path.join(S3, "final_nn_*.json"))):
-        d = json.load(open(fp, encoding="utf-8"))
+        d = load_results(open(fp, encoding="utf-8"))
         for sn, blk in d["suites"].items():
             if sn in data:
                 data[sn].setdefault(d["method"], []).append(blk)
     for fp in sorted(glob.glob(os.path.join(S3, "final_legacy_*.json"))):
-        d = json.load(open(fp, encoding="utf-8"))
+        d = load_results(open(fp, encoding="utf-8"))
         for _, sdict in sorted(d["seeds"].items()):
             for sn, blk in sdict.items():
                 if sn in data:
                     data[sn].setdefault(d["method"], []).append(blk)
     for fp in sorted(glob.glob(os.path.join(S3, "final_hybrid_s*.json"))):
-        d = json.load(open(fp, encoding="utf-8"))
+        d = load_results(open(fp, encoding="utf-8"))
         for m, sdict in d["methods"].items():
             for sn, blk in sdict.items():
                 if sn in data:
@@ -317,11 +321,10 @@ def build_fig1_anytime() -> None:
     s3 = _load_stage3_anytime()
     f1_suites = ["Vortex25_2s", "DEM25_2s", "Smooth64_5s", "Real-A_4s", "Real-B_4s", "ZeroShot_100x100_8s"]
     f1_methods = [
-        ("Frozen DyNA-LNS (UU)", "DyNA-LNS (UU)", "#1f77b4", "-", 2.2),
+        ("AG-LNS (UU)", "AG-LNS (UU)", "#1f77b4", "-", 2.2),
         ("Classical FAB-DP", "Classical FAB-DP", "#d62728", "--", 1.9),
         ("Adaptive-ALNS (Full)", "Adaptive-ALNS", "#2ca02c", "-.", 1.6),
         ("Hybrid-Spec-GNN", "Hybrid-Spec-GNN", "#9467bd", ":", 1.9),
-        ("DyNA-Search", "DyNA-Search (0.58 DP)", "#ff7f0e", "-", 1.4),
         ("NGASP (TEVC'26)", "NGASP", "#8c564b", "--", 1.3),
         ("CMV (ESWA'26)", "CMV", "#7f7f7f", ":", 1.3),
     ]
@@ -350,14 +353,14 @@ def build_fig1_anytime() -> None:
 
 def build_fig2_forest() -> None:
     rows_c = list(csv.DictReader(open(os.path.join(PF, "paired_contrasts.csv"), encoding="utf-8-sig")))
-    ps = json.load(open(os.path.join(PF, "paper_summary.json"), encoding="utf-8"))
+    ps = load_results(open(os.path.join(PF, "paper_summary.json"), encoding="utf-8"))
     present_s = [s for s in ALL_FINAL_SUITES if s in ps["suites"]]
     y_pos = np.arange(len(present_s))[::-1]
 
     fig, (axL, axR) = plt.subplots(1, 2, figsize=(10.4, 5.4), sharey=True, constrained_layout=True)
     for yi, sn in zip(y_pos, present_s):
         unit = "crop" if sn.startswith("Real-") else "instance"
-        ra = [r for r in rows_c if r["suite"] == sn and r["unit"] == unit and r["reference"] == "Classical FAB-DP" and r["method"] == "Frozen DyNA-LNS (UU)"]
+        ra = [r for r in rows_c if r["suite"] == sn and r["unit"] == unit and r["reference"] == "Classical FAB-DP" and r["method"] == "AG-LNS (UU)"]
         if ra:
             r = ra[0]
             d, lo, hi = float(r["delta_bp"]), float(r["lo_bp"]), float(r["hi_bp"])
@@ -371,7 +374,7 @@ def build_fig2_forest() -> None:
             (0.00, "Hybrid-Spec-Static", "Hybrid-Spec-Static", "#ff7f0e", "^"),
             (-0.22, "Hybrid-Spec-GNN", "Hybrid-Spec-GNN", "#9467bd", "D"),
         ):
-            rb = [r for r in rows_c if r["suite"] == sn and r["unit"] == unit and r["reference"] == "Frozen DyNA-LNS (UU)" and r["method"] == hm]
+            rb = [r for r in rows_c if r["suite"] == sn and r["unit"] == unit and r["reference"] == "AG-LNS (UU)" and r["method"] == hm]
             if rb:
                 r = rb[0]
                 d, lo, hi = float(r["delta_bp"]), float(r["lo_bp"]), float(r["hi_bp"])
@@ -385,7 +388,7 @@ def build_fig2_forest() -> None:
     ], fontsize=9.2)
     axL.set_xlabel("ΔCOS (bp) = UU − Classical FAB-DP\n(* Holm p < 0.05)", fontsize=9.5)
     axR.set_xlabel("ΔCOS (bp) = Hybrid − UU\n(no Holm p < 0.05 wins)", fontsize=9.5)
-    axL.set_title("A. DyNA-LNS (UU) vs. Classical FAB-DP", fontweight="bold", fontsize=10.3)
+    axL.set_title("A. AG-LNS (UU) vs. Classical FAB-DP", fontweight="bold", fontsize=10.3)
     axR.set_title("B. Learned Hybrid Controllers vs. UU", fontweight="bold", fontsize=10.3)
     axR.legend(loc="lower left", frameon=True, fontsize=8.4)
     axL.grid(alpha=0.28, axis="x")
@@ -398,8 +401,8 @@ def build_fig2_forest() -> None:
 
 
 def build_fig3_ablation() -> None:
-    csum = json.load(open(os.path.join(S12, "core_ablation_summary.json"), encoding="utf-8"))
-    rcrop = json.load(open(os.path.join(S12, "core_ablation_real_crop.json"), encoding="utf-8"))
+    csum = load_results(open(os.path.join(S12, "core_ablation_summary.json"), encoding="utf-8"))
+    rcrop = load_results(open(os.path.join(S12, "core_ablation_real_crop.json"), encoding="utf-8"))
     c_suites = ["Vortex25_2s", "DEM25_2s", "Smooth64_5s", "Real-A_2s", "Real-C_2s"]
     c_labels = ["Vortex25\n(n=20)", "DEM25\n(n=20)", "Smooth64\n(n=12)", "Real-A\n(5 crops)", "Real-C\n(5 crops)"]
     c_vars = ["w/o Op0", "w/o Op1", "w/o Op2", "with Op3", "Single-DP Only", "w/o Adjoint Guidance", "w/o Incremental Eval", "Classical FAB-DP"]
@@ -435,7 +438,7 @@ def build_fig3_ablation() -> None:
     cbar.set_label("ΔCOS (bp, clipped [-200, +50])", fontsize=8.6)
     cbar.ax.tick_params(labelsize=8.3)
 
-    mb = json.load(open(os.path.join(S12, "inc_microbench.json"), encoding="utf-8"))
+    mb = load_results(open(os.path.join(S12, "inc_microbench.json"), encoding="utf-8"))
     xs = np.arange(len(mb))
     b1 = axB.bar(xs - 0.19, [r["eval_speedup"] for r in mb], width=0.36, label="Isolated Window Eval", color="#1f77b4")
     b2 = axB.bar(xs + 0.19, [r["op0_speedup"] for r in mb], width=0.36, label="Complete Op0 Call", color="#ff7f0e")

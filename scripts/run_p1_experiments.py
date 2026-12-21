@@ -30,14 +30,14 @@ import numpy as np
 from scipy.stats import friedmanchisquare, rankdata, wilcoxon
 import torch
 
-from dyna_search.env.generators import generate_ma_ospv_instance
-from dyna_search.models.gnn import DynamicSearchGNN, StaticNGASPNet
-from dyna_search.solvers.absrr import (
+from ag_lns.env.generators import generate_ma_ospv_instance
+from ag_lns.models.gnn import DynamicSearchGNN, StaticNGASPNet
+from ag_lns.solvers.absrr import (
     solve_heuristic_perturb_repair,
     solve_perturbative_aco,
     solve_random_perturb_repair,
 )
-from dyna_search.solvers.baselines import (
+from ag_lns.solvers.baselines import (
     solve_acs,
     solve_cmv,
     solve_dacs,
@@ -46,9 +46,9 @@ from dyna_search.solvers.baselines import (
     solve_greedy_vis,
     solve_pdg,
 )
-from dyna_search.solvers.dyna_solver import solve_dyna_search, solve_ngasp
-from dyna_search.solvers.feasibility import check_plan_feasibility
-from dyna_search.training.ppo import (
+from ag_lns.solvers.dyna_solver import solve_dyna_search, solve_ngasp
+from ag_lns.solvers.feasibility import check_plan_feasibility
+from ag_lns.training.ppo import (
     PPOConfig,
     train_dyna_search_ppo,
     train_ngasp_reinforce,

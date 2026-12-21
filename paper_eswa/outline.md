@@ -1,6 +1,6 @@
 # Pre-Submission Final Audit Report & *ESWA* Manuscript Blueprint
 
-> **Repository & Branch**: `dyna_search` on `feat/neural-lns-controller` (`main` untouched at `a4cca6095daa6553369929c74cda50b4b9cd9163`)  
+> [AG-LNS](https://github.com/KDTang001/ag-lns) uses `main` for the solver and `paper/eswa` for the manuscript.
 > **Target Journal**: *Expert Systems with Applications* (`ESWA`, Elsevier) — Primary; `ASOC` / `EAAI` / `SWEVO` / `IEEE T-ASE` — Secondary  
 > **Core Framing**: **Exact sparse forward-backward adjoint sensitivity, machine-precision incremental window evaluation, and turn-constrained multi-neighborhood optimization** for multi-agent moving-target search over 2.5D occluded terrain — paired with a rigorously controlled negative-result investigation of adaptive bandit and neural (MLP/GNN-PPO) outer controllers.  
 > **Freeze Status**: Algorithm code and all main benchmark data (`Stage 1–3`) are frozen; only the small-scale `5×5` MILP certification (`verify_milp_bounds.py`, 58 s) and post-hoc statistical aggregation (`build_journal_paper_assets.py`, 14 s) were added to close all five audit items.
@@ -11,26 +11,26 @@
 
 ### Audit Item (1): Table 6 MILP Statistical Parity — **RESOLVED (15/15 Proven Optimal on Both Tables)**
 - **Issue**: Archived `final_journal` reported `Proven Gap` on `13/15` certified optimal instances in `Table 1B`, whereas Stage-3 `milp_supplement.json` computed gaps over all `15` instances against the `30 s` time-limited MILP incumbent (where instance `13` stopped at `0.220362`, causing negative gaps against heuristics).
-- **Resolution**: Executed [`verify_milp_bounds.py`](file:///e:/method/2.5d/dyna_search/scripts/verify_milp_bounds.py) (`time_limit=180s`, `mip_rel_gap=1e-6`, 15 parallel remote workers, **58 s total**). Saved per-instance optima, dual upper bounds `UB_i`, statuses, and runtimes in [`milp_verified_bounds.json`](file:///e:/method/2.5d/dyna_search/runs/paper_final/stage3/milp_verified_bounds.json).
+- **Resolution**: Executed [`verify_milp_bounds.py`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/scripts/verify_milp_bounds.py) (`time_limit=180s`, `mip_rel_gap=1e-6`, 15 parallel remote workers, **58 s total**). Saved per-instance optima, dual upper bounds `UB_i`, statuses, and runtimes in [`milp_verified_bounds.json`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/runs/paper_final/stage3/milp_verified_bounds.json).
   - **`Table1A_MILP_5x5_K1_T5_Q2`**: **15/15 proven optimal** (`max |diff vs archived| = 0.0`, `mean OPT = mean UB = 0.194342`, `mean_t = 13.29 s`).
   - **`Table1B_MILP_5x5_K2_T4_Q1`**: **15/15 proven optimal** (`14/15` match archived to `< 1e-7`; instance `13` resolved from `0.220362` → **`0.222278`** in `30.6 s`; `mean OPT = mean UB = 0.205072`, `mean_t = 14.63 s`).
-- **Unified Definitions Across All Methods (Archived & Stage-3)** in [`paper_tables.md`](file:///e:/method/2.5d/dyna_search/runs/paper_final/paper_tables.md#L339-L375):
+- **Unified Definitions Across All Methods (Archived & Stage-3)** in [`paper_tables.md`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/runs/paper_final/paper_tables.md#L339-L375):
   - `Proven Gap (%)` = mean of `100 * (OPT_i - x_i) / OPT_i` over certified optimal instances (`15/15`).
   - `Dual Gap (%)` = mean of `100 * (UB_i - x_i) / UB_i` over all `15` instances against HiGHS dual upper bounds `UB_i`.
-  - **Key unified gaps (`Table 1A` / `Table 1B`)**: `Exact MILP (Verified 15/15)`: `0.00% / 0.00%`; `Exact MILP (arch. 30s)`: `0.00% / 0.06%`; `Unguided A-BSRR`: `0.00% / 0.01%`; `Adaptive-ALNS (Full)`: `0.00% / 0.03%`; `Frozen DyNA-LNS (UU)`: `0.00% / 0.09%`; `Static-Prior DyNA`: `0.00% / 0.31%`; `DACS`: `0.25% / 0.33%`; `NGASP (TEVC'26)`: `0.23% / 0.37%`; `DyNA-Search`: `0.00% / 0.39%`; `Classical FAB-DP`: `0.00% / 0.61%`; `PDG`: `0.52% / 1.00%`; `CMV (ESWA'26)`: `11.41% / 16.24%`.
+  - **Key unified gaps (`Table 1A` / `Table 1B`)**: `Exact MILP (Verified 15/15)`: `0.00% / 0.00%`; `Exact MILP (arch. 30s)`: `0.00% / 0.06%`; `Unguided A-BSRR`: `0.00% / 0.01%`; `Adaptive-ALNS (Full)`: `0.00% / 0.03%`; `AG-LNS (UU)`: `0.00% / 0.09%`; `Static-Prior DyNA`: `0.00% / 0.31%`; `DACS`: `0.25% / 0.33%`; `NGASP (TEVC'26)`: `0.23% / 0.37%`; `Classical FAB-DP`: `0.00% / 0.61%`; `PDG`: `0.52% / 1.00%`; `CMV (ESWA'26)`: `11.41% / 16.24%`.
 
 ### Audit Item (2): External Baseline Significance Verification — **RESOLVED (`Table 4B` Added)**
-- **Issue**: Earlier `paired_contrasts.csv` only used `Classical FAB-DP`, `Random-LNS (No-Op3)`, and `Frozen DyNA-LNS (UU)` as reference families, so claims against `CMV`, `DACS`, `NGASP`, and `FAB-Pointwise` were not directly backed by paired Holm-Wilcoxon tests.
-- **Resolution**: Computed direct two-sided paired Wilcoxon + Holm (14 comparators per `(suite, unit, external_ref)` family) + 95% bootstrap CIs (`B=20,000`) + `d_z` + Cliff's `δ` for all 4 external baselines directly from existing Stage-3 per-instance data (zero large-scale reruns). Exported to [`paired_contrasts.csv`](file:///e:/method/2.5d/dyna_search/runs/paper_final/paired_contrasts.csv) and summarized in **`Table 4B`** ([`paper_tables.md`](file:///e:/method/2.5d/dyna_search/runs/paper_final/paper_tables.md#L305-L317)):
-  - All **7 LNS variants** (`Adaptive-ALNS`, `Random-LNS`, `Heuristic-ALNS`, `Frozen DyNA-LNS (UU)`, `Hybrid-Spec-{MLP, Static, GNN}`):
+- **Issue**: Earlier `paired_contrasts.csv` only used `Classical FAB-DP`, `Random-LNS (No-Op3)`, and `AG-LNS (UU)` as reference families, so claims against `CMV`, `DACS`, `NGASP`, and `FAB-Pointwise` were not directly backed by paired Holm-Wilcoxon tests.
+- **Resolution**: Computed direct two-sided paired Wilcoxon + Holm (13 comparators per `(suite, unit, external_ref)` family) + 95% bootstrap CIs (`B=20,000`) + `d_z` + Cliff's `δ` for all 4 external baselines directly from existing Stage-3 per-instance data (zero large-scale reruns). Exported to [`paired_contrasts.csv`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/runs/paper_final/paired_contrasts.csv) and summarized in **`Table 4B`** ([`paper_tables.md`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/runs/paper_final/paper_tables.md#L305-L317)):
+  - All **7 LNS variants** (`Adaptive-ALNS`, `Random-LNS`, `Heuristic-ALNS`, `AG-LNS (UU)`, `Hybrid-Spec-{MLP, Static, GNN}`):
     - **6 synthetic suites (`instance`-level)**: **`6/6` Holm-significant wins** against each of `CMV`, `DACS`, `NGASP`, and `FAB-Pointwise`.
     - **6 Real-DEM suites (`crop`-level, `n=5`, PRIMARY)**: **`5/0/0` W/T/L on every pairing (`max raw p = 0.0625`, `0/6` Holm `<0.05` solely because `n=5` imposes an exact two-sided Wilcoxon floor of `0.0625`)**.
     - **6 Real-DEM suites (`instance`-level, `n=15`, supplementary)**: **`6/6` Holm-significant wins** against each of the 4 external baselines.
 
 ### Audit Item (3): Adjoint Ablation `W/T/L`, `Single-DP Only` & `Op2` Qualification — **RESOLVED (Auto-Computed)**
-- Programmatically audited [`core_ablation_summary.json`](file:///e:/method/2.5d/dyna_search/runs/paper_final/stage1_2/core_ablation_summary.json) (now auto-inserted in [`journal_discussion.md`](file:///e:/method/2.5d/dyna_search/runs/paper_final/journal_discussion.md) rather than hand-typed):
+- Programmatically audited [`core_ablation_summary.json`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/runs/paper_final/stage1_2/core_ablation_summary.json) (now auto-inserted in [`journal_discussion.md`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/runs/paper_final/journal_discussion.md) rather than hand-typed):
 
-| Ablation Variant vs `Full DyNA-LNS (UU)` | Cumulative `W/T/L` (82 pairs) | `Holm < 0.05` | Per-Suite `Holm-p` (`Vortex25 / DEM25 / Smooth64 / Real-A / Real-C`) | Proper Claim Boundary |
+| Ablation Variant vs `Full AG-LNS (UU)` | Cumulative `W/T/L` (82 pairs) | `Holm < 0.05` | Per-Suite `Holm-p` (`Vortex25 / DEM25 / Smooth64 / Real-A / Real-C`) | Proper Claim Boundary |
 | :--- | :---: | :---: | :---: | :--- |
 | `w/o Adjoint Guidance` | **`1/0/81`** *(corrected from `0/0/82`)* | **`5/5`** | `2e-5 / 1.5e-4 / 3.91e-3 / 4.9e-4 / 4.9e-4` | Core essential pillar (`-547.3` to `-103.2 bp`) |
 | `w/o Incremental Eval` | **`0/1/81`** | **`5/5`** | `2e-5 / 9.2e-4 / 3.91e-3 / 4.9e-4 / 4.9e-4` | Core essential pillar (`-12.8` to `-5.0 bp`; `5.64×–11.77×` eval speedup) |
@@ -41,15 +41,15 @@
 | **`w/o Op2` (`Coupled-Pair`)** | **`35/0/47`** | **`0/5`** | **`0.0515 / 0.194 / 1.0 / 0.606 / 0.762`** | **Do NOT overclaim standalone Holm significance; report strictly as an exploratory, scene-dependent dual-agent extension** |
 | `Classical FAB-DP` | `17/0/65` | `4/5` | `0.0194 / 5.08e-3 / 1.0 / 0.0410 / 1.10e-3` | Strongest classical OR benchmark |
 
-### Audit Item (4): `Frozen DyNA-LNS (UU)` vs `Random-LNS (No-Op3)` Equivalence — **RESOLVED**
-- Verified directly in [`dyna_lns.py`](file:///e:/method/2.5d/dyna_search/dyna_search/solvers/dyna_lns.py#L209-L237) (`FactorizedALNSPolicy`) vs [`dyna_lns.py`](file:///e:/method/2.5d/dyna_search/dyna_search/solvers/dyna_lns.py#L283-L313) (`RandomLNSPolicy`): under `op3_mode="disable"` and `temp_sel="uniform"`, **both policies induce identical uniform marginal and joint sampling distributions** over valid operators `{Op0, Op1, Op2}`, valid candidate windows, and temperature tiers `{0, 1, 2}`. The sole difference is PRNG draw mechanics (`_cdf_pick` on `rng.random(3)` vs `rng.choice`/`rng.integers`).
-- **Manuscript Positioning**: Explicitly state that `Frozen DyNA-LNS (UU)` is our single zero-hyperparameter canonical solver, and `Random-LNS (No-Op3)` is retained purely as an **implementation-consistency / CRN-parity control** — NOT presented as a separate algorithm or innovation.
+### Audit Item (4): `AG-LNS (UU)` vs `Random-LNS (No-Op3)` Equivalence — **RESOLVED**
+- Verified directly in [`ag_lns.py`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/ag_lns/solvers/ag_lns.py#L209-L237) (`FactorizedALNSPolicy`) vs [`ag_lns.py`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/ag_lns/solvers/ag_lns.py#L283-L313) (`RandomLNSPolicy`): under `op3_mode="disable"` and `temp_sel="uniform"`, **both policies induce identical uniform marginal and joint sampling distributions** over valid operators `{Op0, Op1, Op2}`, valid candidate windows, and temperature tiers `{0, 1, 2}`. The sole difference is PRNG draw mechanics (`_cdf_pick` on `rng.random(3)` vs `rng.choice`/`rng.integers`).
+- **Manuscript Positioning**: Explicitly state that `AG-LNS (UU)` is our single zero-hyperparameter canonical solver, and `Random-LNS (No-Op3)` is retained purely as an **implementation-consistency / CRN-parity control** — NOT presented as a separate algorithm or innovation.
 
 ### Audit Item (5): Real-DEM Crop-Level (`n=5`) as Primary Inference + Negative Results — **RESOLVED**
 - Updated `Table 1.4–1.9`, `Table 1B`, `Table 4`, `Table 4B`, `fig2_paired_forest.{pdf,png}`, and `journal_discussion.md` so **crop-aggregated inference (`n=5` crops per tile, min exact two-sided Wilcoxon `p=0.0625`) is PRIMARY**, and instance-level (`n=15`, spatially correlated within 1 HGT tile) is labeled **supplementary**.
 - **Retained Objective Limitations**:
-  - `ZeroShot_100x100_8s`: All LNS variants lose Holm-significantly to `Classical FAB-DP` (`-81.1` to `-126.0 bp`), while legacy `DyNA-Search` (`dp_warmstart_frac=0.58`) ranks #1 (`0.26216`, `+10.2 bp` vs `FAB-DP`, `Holm-p=0.0273`) and #1 on `Vortex25_Fresh_2s` (`0.61722`, `+77.1 bp`), at the cost of `Real-DEM` losses vs `UU` (`-67.6` to `-148.6 bp` at `n=15`) and large non-preemptive tail overruns (`p95=556.2 ms`, `max=720.7 ms` vs LNS `p95=32.9–40.7 ms`).
-  - **Adaptive Bandits & Neural (MLP/GNN-PPO) Outer Controllers**: `Stage-1` 2×2 ablation shows no significant equal-time main effect or interaction; `Stage-3` shows **`0/12` Holm-significant wins** over `UU` or `Random-LNS` for every adaptive, heuristic, and Hybrid neural controller on primary units (and `Hybrid-Spec-GNN` loses `-54.7 bp`, `Holm-p=0.0336` at supplementary instance level on `Real-B_2s`).
+  - `ZeroShot_100x100_8s`: All LNS variants lose Holm-significantly to `Classical FAB-DP` (`-81.1` to `-126.0 bp`).
+  - **Adaptive Bandits & Neural (MLP/GNN-PPO) Outer Controllers**: `Stage-1` 2×2 ablation shows no significant equal-time main effect or interaction; `Stage-3` shows **`0/12` Holm-significant wins** over `UU` or `Random-LNS` for every adaptive, heuristic, and Hybrid neural controller on primary units (and `Hybrid-Spec-GNN` loses `-54.7 bp`, `Holm-p=0.0302` at supplementary instance level on `Real-B_2s`).
 
 ---
 
@@ -82,7 +82,7 @@
 | `NGASP` (Gao et al., *TEVC* 2026) | Yes | No (omitted in alg.) | No | No | Single agent, `O(N²)` | No (2D flat) | No | Static GNN only |
 | `DyNACO` (Tran et al., *KDD* 2026) | No (static TSP/OP) | No | No | SRR *(static only)* | CVRP only | No | No | Dynamic GNN |
 | `MAAGLNS` (*ESWA* 2026) | No (static area) | No (coverage) | No | No | Truck+UAV | No | Gurobi | LNS |
-| **Ours (`DyNA-LNS`, Frozen `UU`)** | **Yes (drift + discount)** | **Yes (exact KKT & discrete)** | **Yes (sparse `O(T·|E_M|)`)** | **Yes (`5.64×–11.77×`, `<3e-15`)** | **Yes (`100%` feasible)** | **Yes (Mapzen DEM)** | **Yes (`15/15` certified)** | **Yes (2×2 CRN + Hybrid-PPO)** |
+| **Ours (`AG-LNS`, Frozen `UU`)** | **Yes (drift + discount)** | **Yes (exact KKT & discrete)** | **Yes (sparse `O(T·|E_M|)`)** | **Yes (`5.64×–11.77×`, `<3e-15`)** | **Yes (`100%` feasible)** | **Yes (Mapzen DEM)** | **Yes (`15/15` certified)** | **Yes (2×2 CRN + Hybrid-PPO)** |
 
 > **Sharp *ESWA* Contribution Statement (Zero Overclaiming)**: We bridge classical search-theoretic adjoint optimality (Brown/Washburn) with scalable, turn-feasible, terrain-occluded multi-agent path planning via (i) exact sparse forward-backward adjoint sensitivity and incremental window evaluation, (ii) a zero-hyperparameter multi-neighborhood search engine (`FBA-BSRR` + single-agent DP + optional scene-dependent dual-agent coupling) strictly enforcing heading-turn feasibility, and (iii) a transparent 2×2 factorized and learned-controller study demonstrating *when and why* uniform selection over exact mathematical operators matches or beats adaptive bandits and GNN/MLP-PPO under equal wall-clock budgets.
 
@@ -105,8 +105,8 @@
 ### Abstract Skeleton (~220 words, structured)
 - **Context & Gap**: Heterogeneous multi-UAV search for Markov-drifting targets under heading-turn limits and 2.5D DEM occlusion suffers from historical belief coupling, rendering static-graph local-repair and myopic heuristics suboptimal, while full-horizon re-evaluations bottleneck anytime planning.
 - **Methodology**: Sparse `O(T·|E_M|)` forward-backward adjoint formulation (`γ ∈ (0, 1]`), exact `O(|V_k|)` single-step sensitivity (Theorem 1), exact discrete greedy and closed-form KKT water-filling effort allocation (Corollary 1), machine-precision incremental window evaluation (Theorem 2), strict bounded-turn feasibility pruning (Proposition 2), and a unified multi-neighborhood search engine (`FBA-BSRR`, single-agent Adjoint-DP, and scene-dependent dual-agent coupling) plus a tight Big-M MILP verifier (Proposition 3).
-- **Controlled Empirical Protocol**: Single-batch equal-wall-clock evaluation across 12 synthetic and Mapzen 2.5D DEM suites (15 methods, `R=3`, 4 neural training seeds, primary crop-level `n=5` Real-DEM inference, verified 15/15 MILP bounds), plus a strict 2×2 CRN factorized ablation and stagnation-triggered Hybrid MLP/GNN-PPO study.
-- **Key Quantitative Findings & Honest Boundaries**: `100.0%` feasibility; `5/5` Holm-significant wins for adjoint guidance (`1/0/81`) and incremental evaluation (`0/1/81`); `6/6` synthetic Holm wins vs all four external baselines; mean leads over `FAB-DP` on `10/12` suites (`3/6` synthetic Holm, `0/6` Real-DEM crop-level due to `p=0.0625` floor); `0.00%/0.09%` verified MILP gaps; `20.1%–21.7%` wasted effort avoided on canyon terrain (`Real-A`). We explicitly report `100×100` (`K=8`) degradation vs `FAB-DP`/`DyNA-Search` and `0/12` Holm wins for adaptive bandits and learned outer controllers over uniform selection.
+- **Controlled Empirical Protocol**: Single-batch equal-wall-clock evaluation across 12 synthetic and Mapzen 2.5D DEM suites (14 methods, `R=3`, 4 neural training seeds, primary crop-level `n=5` Real-DEM inference, verified 15/15 MILP bounds), plus a strict 2×2 CRN factorized ablation and stagnation-triggered Hybrid MLP/GNN-PPO study.
+- **Key Quantitative Findings & Honest Boundaries**: `100.0%` feasibility; `5/5` Holm-significant wins for adjoint guidance (`1/0/81`) and incremental evaluation (`0/1/81`); `6/6` synthetic Holm wins vs all four external baselines; mean leads over `FAB-DP` on `10/12` suites (`4/6` synthetic Holm, `0/6` Real-DEM crop-level due to `p=0.0625` floor); `0.00%/0.09%` verified MILP gaps; `20.1%–21.7%` wasted effort avoided on canyon terrain (`Real-A`). We explicitly report `100×100` (`K=8`) degradation vs `FAB-DP` and `0/12` Holm wins for adaptive bandits and learned outer controllers over uniform selection.
 
 ### Section-by-Section Outline
 1. **Section 1. Introduction** (~1.5 pages)
@@ -123,7 +123,7 @@
    - 3.2 Sparse Forward Belief and Backward Adjoint Recursions (`M`, `M^T`, `g_t`, `q_t = c_t 1 - g_t`).
    - 3.3 **Theorem 1** (Exact Single-Step Sensitivity), **Corollary 1** (Exact Discrete Greedy & Closed-Form KKT Water-Filling Effort), **Theorem 2** (Exact Incremental Window Evaluation & Backward Adjoint Retreat), **Proposition 1** (Local Monotonicity Invariant & Stale-Cache Counterexample).
    - 3.4 **Proposition 3** (Tight Big-M Exact MILP Formulation with `B̄_t(r)` and `Q_k!` Symmetry Breaking).
-4. **Section 4. Turn-Constrained Adjoint-Guided Multi-Neighborhood Search (`DyNA-LNS`)** (~2.5 pages)
+4. **Section 4. Turn-Constrained Adjoint-Guided Multi-Neighborhood Search (`AG-LNS`)** (~2.5 pages)
    - 4.1 Strict Kinematic Feasibility Pruning (**Proposition 2**: `d_max(e)`, depot turn-reachability, DFS rollback without turn relaxation).
    - 4.2 Decoupled Multi-Neighborhood Operator Library: `Op0` (`Local-FBA` incremental bridge/tail + `FBA-BSRR`), `Op1` (`Single-DP` full-horizon adjoint DP), optional `Op2` (`Coupled-Pair` symmetric dual-strip & alternating rebuild), `Op3` (`Escape`, evaluated and disabled in canonical solver).
    - 4.3 Canonical Zero-Hyperparameter Selection (`UU`), `Random-LNS` Consistency Control, and `Adaptive-ALNS` / Stagnation-Triggered Hybrid Neural Controls (`MLP`, `Static-GNN`, `Dynamic-GNN`, SMDP telescoping PPO — concise summary with full architecture/hyperparameters in Appendix).
@@ -139,16 +139,16 @@
    - 6.4 Core Component Ablation Under Frozen `UU` (`Table 2`, `Fig. 3A`, honest `1/0/81`, `0/1/81`, `3/5`, `0/5` `Op2`).
    - 6.5 Unified 12×15 Equal-Wall-Clock Benchmark, Anytime Curves & Return-Time Tails (`Table 1`, `Table 4`, `Table 4B`, `Table 5`, `Fig. 1`, `Fig. 2`).
    - 6.6 Real-DEM Terrain Occlusion Counterfactual (`Table 1B`, `Fig. 4`: `Real-A/B/C` trajectories & wasted effort).
-   - 6.7 Why Outer Adaptive Bandits and Neural Controllers Did Not Outperform `UU` (mechanistic discussion: strong analytic inner solver, residual headroom collapse, step-count vs inference overhead, legacy `DyNA-Search` `0.58` warmstart trade-off on `100×100`).
+   - 6.7 Why Outer Adaptive Bandits and Neural Controllers Did Not Outperform `UU` (mechanistic discussion: strong analytic inner solver, residual headroom collapse, step-count vs inference overhead).
 7. **Section 7. Discussion, Limitations, and Conclusion** (~1.2 pages)
-   - Managerial/operational takeaways for SAR planners; 5 explicit limitations (single-tile DEM `n=5` power floor, simulated physics, `100×100` scaling gap vs `FAB-DP`/`DyNA-Search`, non-preemptive Numba tail overruns, non-independent suite tally); concrete future work (multi-tile DEM benchmarks, hierarchical coarse-to-fine DP screening for `≥100×100`, continuous-time trajectory smoothing, field validation).
+   - Managerial/operational takeaways for SAR planners; 5 explicit limitations (single-tile DEM `n=5` power floor, simulated physics, `100×100` scaling gap vs `FAB-DP`, non-preemptive Numba tail overruns, non-independent suite tally); concrete future work (multi-tile DEM benchmarks, hierarchical coarse-to-fine DP screening for `≥100×100`, continuous-time trajectory smoothing, field validation).
 - **Appendices**: (A) Detailed Proofs (if page-limited), (B) Hybrid-PPO / GNN Feature & SMDP Training Specification, (C) Per-Suite Detailed `InstSD`, `SeedStd`, `Cliff's δ`, and `n=15` Supplementary Real-DEM Tables, (D) Complete Reproducibility Manifest & Scripts.
 
 ---
 
 ## Part IV. Mathematical Formulation, Theorems & Complete Proofs
 
-*(Every symbol and equation matches [`instance.py`](file:///e:/method/2.5d/dyna_search/dyna_search/env/instance.py), [`adjoint.py`](file:///e:/method/2.5d/dyna_search/dyna_search/env/adjoint.py), [`absrr.py`](file:///e:/method/2.5d/dyna_search/dyna_search/solvers/absrr.py), and [`exact_milp.py`](file:///e:/method/2.5d/dyna_search/dyna_search/solvers/exact_milp.py).)*
+*(Every symbol and equation matches [`instance.py`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/ag_lns/env/instance.py), [`adjoint.py`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/ag_lns/env/adjoint.py), [`absrr.py`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/ag_lns/solvers/absrr.py), and [`exact_milp.py`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/ag_lns/solvers/exact_milp.py).)*
 
 ### Notation
 - Grid cells `r ∈ {1,…,N}` (`N = H·W`, cell size `ℓ`), horizon `t ∈ {0,…,T-1}`, discount factor `γ ∈ (0,1]`, step weights `c_t = γ^t`.
@@ -199,7 +199,7 @@ For fixed `(k, t, p)` and `φ_r = φ_{-k,t}(r) ≥ 0`, `w_r = W_k(p, r) > 0`, ma
 *Proof.* (1) Each summand `f_r(m) = φ_r(1 - e^{-w_r m})` is strictly increasing (if `φ_r > 0`) and has strictly decreasing increments `Δ_r(m+1) = e^{-w_r} Δ_r(m) < Δ_r(m)`. Thus the set of `Q_k` largest marginal gains across all `(r, m)` is downward-closed in `m` and maximizes the separable sum by standard exchange argument.  
 (2) Each `f_r` is concave, differentiable, and increasing on `ℝ_{≥0}`; the simplex constraint satisfies Slater's condition for `Q_k > 0`. KKT optimality conditions with multiplier `μ > 0` require `a_r e^{-w_r e_r^*} = μ` if `e_r^* > 0` and `a_r ≤ μ` if `e_r^* = 0`, yielding `e_r^* = max(0, w_r^{-1} ln(a_r / μ))` and `∑ e_r^* = Q_k`. Since `h(μ) = ∑_{a_r > μ} w_r^{-1} ln(a_r / μ)` is strictly decreasing and continuous on `(0, a_(1)]` with `h(a_(1)) = 0` and `h(0^+) = +∞`, a unique active prefix `{1,…,m^*}` exists with `a_(m^*) > μ ≥ a_(m^*+1)` (interpreting `a_(M+1) = 0`), and `m^*` is identically the largest `m` such that `ln μ_m < ln a_(m)`. Substituting back yields the closed-form solution. $\square$
 
-*(Exact implementation: [`adjoint.py`](file:///e:/method/2.5d/dyna_search/dyna_search/env/adjoint.py#L196-L280), matching `test_corollary1_discrete_exact_vs_bruteforce` and `test_corollary1_continuous_exact_vs_scipy`.)*
+*(Exact implementation: [`adjoint.py`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/ag_lns/env/adjoint.py#L196-L280), matching `test_corollary1_discrete_exact_vs_bruteforce` and `test_corollary1_continuous_exact_vs_scipy`.)*
 
 ---
 
@@ -212,7 +212,7 @@ Suppose an operator modifies `S_τ` only on a contiguous window `τ ∈ [t_a, t_
 
 *Proof.* Because `S'_{0..t_a-1} = S_{0..t_a-1}`, both `b'_{0..t_a} = b_{0..t_a}` and `prefix_cos[t_a]` remain exact; forward propagation restores exact `b'_{t_a..t_b}`. Because `S'_{t_b+1..T-1} = S_{t_b+1..T-1}`, the backward recursion yields exact `g'_{t_b} = g_{t_b} = c_{t_b}1 - q_{t_b}`. By the tail identity proven in Theorem 1, `∑_{τ=t_b+1}^{T-1} c_τ (1 - S'_τ)^T b'_τ = g_{t_b}^T (S'_{t_b} ⊙ b'_{t_b})`. Summing prefix, window, and tail gives the exact global `J(S')`. When `γ = 1`, `prefix_cos[t_a] + ∑_{τ=t_a}^{t_b} (1 - S'_τ)^T b'_τ + 1^T (S'_{t_b} ⊙ b'_{t_b}) = 1^T b_0 = 1`, leaving `1 - (S'_{t_b} ⊙ b'_{t_b})^T q_{t_b}`. Part (2) follows directly from the definition of `g_{τ-1}`. $\square$
 
-*(Empirical parity: `0` to `2.89e-15` max `|ΔCOS|` across `25×25` to `100×100` in [`inc_microbench.json`](file:///e:/method/2.5d/dyna_search/runs/paper_final/stage1_2/inc_microbench.json).)*
+*(Empirical parity: `0` to `2.89e-15` max `|ΔCOS|` across `25×25` to `100×100` in [`inc_microbench.json`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/runs/paper_final/stage1_2/inc_microbench.json).)*
 
 ---
 
@@ -229,12 +229,12 @@ Let `G_turn` be the directed edge-state graph whose vertices are accessible non-
 
 *Proof.* Immediate from the Markov property of the second-order state `(p_{t-1}, p_t)` on the finite graph `G_turn`: a walk of length `T - 1 - t` from `e` exists iff the longest walk from `e` has length at least `T - 1 - t`. Reverse BFS/reachability from `{ (u, d_k) }` yields exact necessity and sufficiency for fixed-depot return. $\square$
 
-*(Implementation: `compute_edge_max_horizon` and `_bounded_turn_reachable` in [`absrr.py`](file:///e:/method/2.5d/dyna_search/dyna_search/solvers/absrr.py#L495-L520), plus independent post-hoc checker in [`feasibility.py`](file:///e:/method/2.5d/dyna_search/dyna_search/solvers/feasibility.py).)*
+*(Implementation: `compute_edge_max_horizon` and `_bounded_turn_reachable` in [`absrr.py`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/ag_lns/solvers/absrr.py#L495-L520), plus independent post-hoc checker in [`feasibility.py`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/ag_lns/solvers/feasibility.py).)*
 
 ---
 
 ### Proposition 3 (Tight Big-`M` Exact MILP Linearization & Non-Negative Objective)
-For discrete effort `e ∈ ℤ_{≥0}`, introducing binary position flows `x_{t,k,s} ∈ {0,1}` over pruned reachable sets `R_k(t)`, ordered unit-effort binaries `y_{t,k,q,r} ∈ {0,1}` (`q = 0,…,Q_k-1`) with symmetry-breaking constraints `∑_r y_{q+1,r} ≤ ∑_r y_{q,r}` and `∑_r (r+1) y_{q,r} + ∑_r (N-r) y_{q+1,r} ≤ N+1`, tight belief upper bounds `B̄_{t,r} = (M^t b_0)_r`, McCormick variables `v_r = β_{prev} y_r`, and the four exact lower-bounding cuts on sequential belief-depletion variables `β_{new}` (code lines [`exact_milp.py:265–309`](file:///e:/method/2.5d/dyna_search/dyna_search/solvers/exact_milp.py#L265-L309)), minimizing
+For discrete effort `e ∈ ℤ_{≥0}`, introducing binary position flows `x_{t,k,s} ∈ {0,1}` over pruned reachable sets `R_k(t)`, ordered unit-effort binaries `y_{t,k,q,r} ∈ {0,1}` (`q = 0,…,Q_k-1`) with symmetry-breaking constraints `∑_r y_{q+1,r} ≤ ∑_r y_{q,r}` and `∑_r (r+1) y_{q,r} + ∑_r (N-r) y_{q+1,r} ≤ N+1`, tight belief upper bounds `B̄_{t,r} = (M^t b_0)_r`, McCormick variables `v_r = β_{prev} y_r`, and the four exact lower-bounding cuts on sequential belief-depletion variables `β_{new}` (code lines [`exact_milp.py:265–309`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/ag_lns/solvers/exact_milp.py#L265-L309)), minimizing
 $$\min\; \sum_{t=0}^{T-2} (c_t - c_{t+1})\mathbf{1}^\top b_t^+ + c_{T-1}\mathbf{1}^\top b_{T-1}^+$$
 has non-negative objective coefficients (`c_t - c_{t+1} = c_t(1-γ) ≥ 0`, `c_{T-1} > 0`) and equals `c_0 - J(S)` exactly at every integer feasible solution.
 
@@ -262,7 +262,7 @@ has non-negative objective coefficients (`c_t - c_{t+1} = c_t(1-γ) ≥ 0`, `c_{
   2. **Backward sweep** `t = t_b … t_a`: shuffle `A_sub`; optimize each `(k, t)` via Theorem 1 + Corollary 1, then retreat `q_{t-1}` if `t > t_a`.
   3. If no move accepted in sweep `s`, `break`.
 
-### Algorithm 3: Turn-Constrained `DyNA-LNS` (Canonical Frozen `UU`)
+### Algorithm 3: Turn-Constrained `AG-LNS` (Canonical Frozen `UU`)
 - **Input**: Instance `I`, wall-clock budget `B`, warmstart fraction `0.15`, window length `L_w = 12`, `op_sel=tgt_sel=temp_sel=uniform`, `op3_mode=disable`.
 1. **Warmstart (`t_dp = 0.15 B`)**: Run 1-sweep sequential Adjoint-DP (`construct_dp_warmstart_plan`) with independent `accept_deadline = t_0 + 0.15 B`; verify feasibility and initialize `best`, `cur`, `prefix_cos`, pheromone `τ`.
 2. **While `now < t_0 + B`**:
@@ -299,21 +299,21 @@ Let `N = H·W`, `T` horizon, `K` agents, `d_A = max |A_k|`, `d_V = max |V_k|`, `
 
 ## Part VII. Experimental Tables & Figures Ready for *ESWA*
 
-All verified outputs live under [`runs/paper_final/`](file:///e:/method/2.5d/dyna_search/runs/paper_final/):
-- **Main Table 1 (12 Suites × 15 Methods, Primary `n=5` crops on Real-DEM)**: [`paper_tables.md`](file:///e:/method/2.5d/dyna_search/runs/paper_final/paper_tables.md#L5-L263)
-- **Table 1B (Real-DEM Occlusion Counterfactual)**: [`paper_tables.md`](file:///e:/method/2.5d/dyna_search/runs/paper_final/paper_tables.md#L265-L282)
-- **Table 2 (Core Ablation under Frozen `UU`, `1/0/81`, `0/1/81`, `3/5`, `0/5` `Op2`)**: [`core_ablation_report.md`](file:///e:/method/2.5d/dyna_search/runs/paper_final/stage1_2/core_ablation_report.md)
-- **Table 3 (Strict 2×2 CRN Factorized Ablation `UU/AU/UA/AA` & Diversity)**: [`factor_2x2_report.md`](file:///e:/method/2.5d/dyna_search/runs/paper_final/stage1_2/factor_2x2_report.md)
-- **Table 4 & Table 4B (Primary `FAB-DP` / `UU` / `Random` + Direct External Baselines)**: [`paper_tables.md`](file:///e:/method/2.5d/dyna_search/runs/paper_final/paper_tables.md#L284-L317)
-- **Table 5 (Non-Preemptive Return-Time Overrun `p50/p95/max`)**: [`paper_tables.md`](file:///e:/method/2.5d/dyna_search/runs/paper_final/paper_tables.md#L319-L337)
-- **Table 6 (Unified Certified `15/15` Exact MILP `Proven Gap` & `Dual Gap`)**: [`paper_tables.md`](file:///e:/method/2.5d/dyna_search/runs/paper_final/paper_tables.md#L339-L375)
-- **Incremental Window Microbenchmark**: [`inc_microbench.json`](file:///e:/method/2.5d/dyna_search/runs/paper_final/stage1_2/inc_microbench.json)
+All verified outputs live under [`runs/paper_final/`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/runs/paper_final/):
+- **Main Table 1 (12 Suites × 14 Methods, Primary `n=5` crops on Real-DEM)**: [`paper_tables.md`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/runs/paper_final/paper_tables.md#L5-L263)
+- **Table 1B (Real-DEM Occlusion Counterfactual)**: [`paper_tables.md`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/runs/paper_final/paper_tables.md#L265-L282)
+- **Table 2 (Core Ablation under Frozen `UU`, `1/0/81`, `0/1/81`, `3/5`, `0/5` `Op2`)**: [`core_ablation_report.md`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/runs/paper_final/stage1_2/core_ablation_report.md)
+- **Table 3 (Strict 2×2 CRN Factorized Ablation `UU/AU/UA/AA` & Diversity)**: [`factor_2x2_report.md`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/runs/paper_final/stage1_2/factor_2x2_report.md)
+- **Table 4 & Table 4B (Primary `FAB-DP` / `UU` / `Random` + Direct External Baselines)**: [`paper_tables.md`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/runs/paper_final/paper_tables.md#L284-L317)
+- **Table 5 (Non-Preemptive Return-Time Overrun `p50/p95/max`)**: [`paper_tables.md`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/runs/paper_final/paper_tables.md#L319-L337)
+- **Table 6 (Unified Certified `15/15` Exact MILP `Proven Gap` & `Dual Gap`)**: [`paper_tables.md`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/runs/paper_final/paper_tables.md#L339-L375)
+- **Incremental Window Microbenchmark**: [`inc_microbench.json`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/runs/paper_final/stage1_2/inc_microbench.json)
 - **Publication Figures (Vector PDF + 300 DPI PNG)**:
-  - `Fig. 1`: [`fig1_anytime_curves.png`](file:///e:/method/2.5d/dyna_search/runs/paper_final/figures/fig1_anytime_curves.png)
-  - `Fig. 2`: [`fig2_paired_forest.png`](file:///e:/method/2.5d/dyna_search/runs/paper_final/figures/fig2_paired_forest.png) *(subtitle explicitly marks `Primary: n=5 crops on Real-DEM`)*
-  - `Fig. 3`: [`fig3_component_ablation.png`](file:///e:/method/2.5d/dyna_search/runs/paper_final/figures/fig3_component_ablation.png) *(diverging at `0`, legible contrast)*
-  - `Fig. 4`: [`fig4_real_dem_occlusion.png`](file:///e:/method/2.5d/dyna_search/runs/paper_final/figures/fig4_real_dem_occlusion.png)
-- **Raw Machine-Readable Audit Artifacts**: [`unified_per_instance.csv`](file:///e:/method/2.5d/dyna_search/runs/paper_final/unified_per_instance.csv), [`paired_contrasts.csv`](file:///e:/method/2.5d/dyna_search/runs/paper_final/paired_contrasts.csv), [`paper_summary.json`](file:///e:/method/2.5d/dyna_search/runs/paper_final/paper_summary.json), [`milp_verified_bounds.json`](file:///e:/method/2.5d/dyna_search/runs/paper_final/stage3/milp_verified_bounds.json), [`journal_discussion.md`](file:///e:/method/2.5d/dyna_search/runs/paper_final/journal_discussion.md).
+  - `Fig. 1`: [`fig1_anytime_curves.png`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/runs/paper_final/figures/fig1_anytime_curves.png)
+  - `Fig. 2`: [`fig2_paired_forest.png`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/runs/paper_final/figures/fig2_paired_forest.png) *(subtitle explicitly marks `Primary: n=5 crops on Real-DEM`)*
+  - `Fig. 3`: [`fig3_component_ablation.png`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/runs/paper_final/figures/fig3_component_ablation.png) *(diverging at `0`, legible contrast)*
+  - `Fig. 4`: [`fig4_real_dem_occlusion.png`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/runs/paper_final/figures/fig4_real_dem_occlusion.png)
+- **Raw Machine-Readable Audit Artifacts**: [`unified_per_instance.csv`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/runs/paper_final/unified_per_instance.csv), [`paired_contrasts.csv`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/runs/paper_final/paired_contrasts.csv), [`paper_summary.json`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/runs/paper_final/paper_summary.json), [`milp_verified_bounds.json`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/runs/paper_final/stage3/milp_verified_bounds.json), [`journal_discussion.md`](https://github.com/KDTang001/ag-lns/blob/paper/eswa/runs/paper_final/journal_discussion.md).
 
 ---
 

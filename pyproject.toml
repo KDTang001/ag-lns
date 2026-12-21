@@ -3,11 +3,17 @@ requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "dyna_search"
+name = "ag-lns"
 version = "0.1.0"
-description = "Closed-Loop Adjoint- & Dynamic Neural-Guided ACO for Large-Scale Multi-Agent Dynamic Target Search"
+description = "AG-LNS: Adjoint-Guided Large Neighborhood Search for Cooperative Detection of a Moving Target"
 requires-python = ">=3.9"
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+
+[tool.setuptools.packages.find]
+include = ["ag_lns", "ag_lns.*", "dyna_search"]
+
+[tool.setuptools.package-data]
+ag_lns = ["data/*.json", "data/*.npz"]

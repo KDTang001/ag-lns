@@ -1,6 +1,6 @@
 \begin{table}[pos=htbp]
 \centering
-\caption{Summary of mean leads versus Holm-significant leads across the 12 equal-wall-clock evaluation suites (not 12 independent geographic regions). Primary inference uses $n=5$ crops on the 6 Real-DEM suites (exact two-sided Wilcoxon floor $p=0.0625$, hence $0/6$ can reach $<0.05$); supplementary $n=15$ instance-level counts are separated explicitly. \UU{} and \texttt{Random-LNS (No-Op3)} share the same uniform sampling distribution by construction of their sampling rules (Op3 disabled).}
+\caption{Summary of mean leads versus Holm-significant leads across the 12 equal-wall-clock evaluation suites (not 12 independent geographic regions). Primary inference uses $n=5$ crop analysis units on the 6 Real-DEM suites (exact two-sided Wilcoxon floor $p=0.0625$, hence $0/6$ can reach $<0.05$); supplementary $n=15$ instance-level counts are separated explicitly. \UU{} and \texttt{Random-LNS (No-Op3)} share the same uniform sampling distribution by construction of their sampling rules (Op3 disabled).}
 \label{tab:main_summary}
 \footnotesize
 \setlength{\tabcolsep}{3.5pt}
@@ -16,10 +16,9 @@ Classical FAB-Pointwise & 0/12 & 0/6 (loss 6) & 0/6 & 0/6 & 0/12 / 0/12 (loss 6)
 Adaptive-ALNS (Full) & 10/12 & 4/6 (loss 1) & 0/6 & 3/6 & 6/12 / 0/12 (loss 0) & 4/12 (0 sig) \\
 Unguided A-BSRR & 4/12 & 2/6 (loss 0) & 0/6 & 0/6 & 1/12 / 1/12 (loss 0) & 2/12 (1 sig) \\
 Static-Prior DyNA & 5/12 & 1/6 (loss 0) & 0/6 & 0/6 & 2/12 / 1/12 (loss 1) & 2/12 (1 sig) \\
-DyNA-Search & 5/12 & 3/6 (loss 0) & 0/6 & 0/6 & 2/12 / 1/12 (loss 1) & 2/12 (1 sig) \\
 Random-LNS (No-Op3) & 11/12 & 4/6 (loss 1) & 0/6 & 4/6 & 7/12 / 0/12 (loss 0) & 0/12 (0 sig) \\
 Heuristic-ALNS (No-Op3) & 11/12 & 4/6 (loss 1) & 0/6 & 6/6 & 9/12 / 0/12 (loss 0) & 8/12 (0 sig) \\
-Frozen DyNA-LNS (UU) & 10/12 & 3/6 (loss 1) & 0/6 & 3/6 & 0/12 / 0/12 (loss 0) & 5/12 (0 sig) \\
+AG-LNS (UU) & 10/12 & 4/6 (loss 1) & 0/6 & 3/6 & 0/12 / 0/12 (loss 0) & 5/12 (0 sig) \\
 Hybrid-Spec-MLP & 11/12 & 4/6 (loss 1) & 0/6 & 3/6 & 5/12 / 0/12 (loss 0) & 3/12 (0 sig) \\
 Hybrid-Spec-Static & 11/12 & 4/6 (loss 1) & 0/6 & 2/6 & 6/12 / 0/12 (loss 0) & 2/12 (0 sig) \\
 Hybrid-Spec-GNN & 10/12 & 4/6 (loss 1) & 0/6 & 2/6 & 4/12 / 0/12 (loss 0) & 3/12 (0 sig) \\
@@ -27,5 +26,5 @@ Hybrid-Spec-GNN & 10/12 & 4/6 (loss 1) & 0/6 & 2/6 & 4/12 / 0/12 (loss 0) & 3/12
 \end{tabular}
 }
 \vspace{2pt}
-\begin{minipage}{0.98\linewidth}\scriptsize *Supplementary correlated instance-level ($n=15$) Real-DEM counts. Loss on synthetic suites for all LNS variants occurs exclusively on \texttt{ZeroShot\_100x100\_8s} ($-81.1$ to $-126.0\,\mathrm{bp}$ vs.\ \texttt{FAB-DP}). At supplementary instance level, \texttt{Hybrid-Spec-GNN} also loses 1/12 to \texttt{UU} (\texttt{Real-B\_2s}: $-54.7\,\mathrm{bp}$, Holm $p=0.0336$).\end{minipage}
+\begin{minipage}{0.98\linewidth}\scriptsize *Supplementary correlated instance-level ($n=15$) Real-DEM counts. Loss on synthetic suites for all LNS variants occurs exclusively on \texttt{ZeroShot\_100x100\_8s} ($-81.1$ to $-126.0\,\mathrm{bp}$ vs.\ \texttt{FAB-DP}). At supplementary instance level, \texttt{Hybrid-Spec-GNN} also loses 1/12 to \texttt{UU} (\texttt{Real-B\_2s}: $-54.7\,\mathrm{bp}$, Holm $p=0.0302$).\end{minipage}
 \end{table}

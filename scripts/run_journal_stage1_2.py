@@ -18,26 +18,31 @@ if os.name == "nt":
 import argparse
 import csv
 import json
+
+if __package__:
+    from ._result_labels import load_results
+else:
+    from _result_labels import load_results
 import math
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
-from scipy.stats import friedmanchisquare, wilcoxon
+from scipy.stats import friedmanchisquare, rankdata, wilcoxon
 
-from dyna_search.env.adjoint import evaluate_cos
-from dyna_search.env.generators import generate_ma_ospv_instance
-from dyna_search.env.real_dem import build_real_dem_suite
-from dyna_search.solvers.absrr import (
+from ag_lns.env.adjoint import evaluate_cos
+from ag_lns.env.generators import generate_ma_ospv_instance
+from ag_lns.env.real_dem import build_real_dem_suite
+from ag_lns.solvers.absrr import (
     LNSWorkspace,
     construct_dp_warmstart_plan,
     eval_window_cos,
     populate_cache,
 )
-from dyna_search.solvers.baselines import solve_fab_dp
-from dyna_search.solvers.dyna_lns import solve_dyna_lns
-from dyna_search.solvers.feasibility import check_plan_feasibility
-from dyna_search.solvers.lns_ops import (
+from ag_lns.solvers.baselines import solve_fab_dp
+from ag_lns.solvers.ag_lns import solve_ag_lns
+from ag_lns.solvers.feasibility import check_plan_feasibility
+from ag_lns.solvers.lns_ops import (
     OP_COUPLED_PAIR,
     OP_ESCAPE,
     OP_LOCAL_FBA,
@@ -192,17 +197,17 @@ def _run_factor_one(inst: Any, mname: str, seed: int, wall_budget_s: Optional[fl
         track_diversity=True,
     )
     if mname == "UU":
-        p, h, m = solve_dyna_lns(inst, mode="factorized_alns", op_sel="uniform", tgt_sel="uniform", temp_sel="uniform", crn_draws=crn_draws, **kw)
+        p, h, m = solve_ag_lns(inst, mode="factorized_alns", op_sel="uniform", tgt_sel="uniform", temp_sel="uniform", crn_draws=crn_draws, **kw)
     elif mname == "AU":
-        p, h, m = solve_dyna_lns(inst, mode="factorized_alns", op_sel="adaptive", tgt_sel="uniform", temp_sel="uniform", crn_draws=crn_draws, **kw)
+        p, h, m = solve_ag_lns(inst, mode="factorized_alns", op_sel="adaptive", tgt_sel="uniform", temp_sel="uniform", crn_draws=crn_draws, **kw)
     elif mname == "UA":
-        p, h, m = solve_dyna_lns(inst, mode="factorized_alns", op_sel="uniform", tgt_sel="adaptive", temp_sel="uniform", crn_draws=crn_draws, **kw)
+        p, h, m = solve_ag_lns(inst, mode="factorized_alns", op_sel="uniform", tgt_sel="adaptive", temp_sel="uniform", crn_draws=crn_draws, **kw)
     elif mname == "AA":
-        p, h, m = solve_dyna_lns(inst, mode="factorized_alns", op_sel="adaptive", tgt_sel="adaptive", temp_sel="uniform", crn_draws=crn_draws, **kw)
+        p, h, m = solve_ag_lns(inst, mode="factorized_alns", op_sel="adaptive", tgt_sel="adaptive", temp_sel="uniform", crn_draws=crn_draws, **kw)
     elif mname == "Orig-Random":
-        p, h, m = solve_dyna_lns(inst, mode="random_lns", **kw)
+        p, h, m = solve_ag_lns(inst, mode="random_lns", **kw)
     elif mname == "Orig-Adaptive":
-        p, h, m = solve_dyna_lns(inst, mode="adaptive_alns", **kw)
+        p, h, m = solve_ag_lns(inst, mode="adaptive_alns", **kw)
     else:
         raise ValueError(mname)
 
@@ -379,7 +384,7 @@ def run_factor_aggregate(args: argparse.Namespace) -> None:
 # Stage 2: Core Algorithm Component Ablation under Frozen Controller
 # ---------------------------------------------------------------------------
 CORE_ABL_SPECS = (
-    "Full DyNA-LNS",
+    "Full AG-LNS",
     "w/o Op0",
     "w/o Op1",
     "w/o Op2",
@@ -424,7 +429,7 @@ def _run_core_one(
         use_adjoint_q=True,
         use_incremental_eval=True,
     )
-    if mname == "Full DyNA-LNS":
+    if mname == "Full AG-LNS":
         pass
     elif mname == "w/o Op0":
         kw["enabled_ops"] = (OP_SINGLE_DP, OP_COUPLED_PAIR)
@@ -444,7 +449,7 @@ def _run_core_one(
     else:
         raise ValueError(mname)
 
-    p, _, m = solve_dyna_lns(inst, **kw)
+    p, _, m = solve_ag_lns(inst, **kw)
     rep = check_plan_feasibility(inst, p, check_efforts=True)
     # Cross-check true COS independently on w/o Adjoint and w/o Incremental
     true_err = abs(evaluate_cos(inst, p.paths, p.efforts) - float(p.cos))
@@ -574,7 +579,9 @@ def run_core_aggregate(args: argparse.Namespace) -> None:
     by_suite: Dict[str, List[Dict[str, Any]]] = {}
     frozen = None
     for fp in files:
-        d = json.load(open(fp, encoding="utf-8"))
+        d = load_results(open(fp, encoding="utf-8"))
+        if "suite" not in d or "records" not in d:
+            continue
         frozen = d.get("frozen")
         by_suite.setdefault(d["suite"], []).extend(d["records"])
 
@@ -605,11 +612,11 @@ def run_core_aggregate(args: argparse.Namespace) -> None:
                 mat[idx_map[r["inst_idx"]], rep_map[r["rep"]]] = float(r["cos"])
             per_m[mname] = mat.mean(axis=1)
         score_mat = np.column_stack([per_m[m] for m in CORE_ABL_SPECS])
-        ranks = (np.argsort(np.argsort(-score_mat, axis=1), axis=1) + 1.0).mean(axis=0)
+        ranks = rankdata(-score_mat, method="average", axis=1).mean(axis=0)
         for mname in CORE_ABL_SPECS:
-            if mname == "Full DyNA-LNS":
+            if mname == "Full AG-LNS":
                 continue
-            ps = paired_stats_full(per_m[mname], per_m["Full DyNA-LNS"])
+            ps = paired_stats_full(per_m[mname], per_m["Full AG-LNS"])
             ps["method"] = mname
             st_rows.append(ps)
         holm_adjust(st_rows)
@@ -619,7 +626,7 @@ def run_core_aggregate(args: argparse.Namespace) -> None:
             sub = [r for r in recs if r["method"] == mname]
             v = per_m[mname]
             steps_m = float(np.mean([r["steps"] for r in sub]))
-            if mname == "Full DyNA-LNS":
+            if mname == "Full AG-LNS":
                 d_s = ci_s = dz_s = wtl_s = hp_s = "—"
             else:
                 r = st_map[mname]
@@ -634,7 +641,7 @@ def run_core_aggregate(args: argparse.Namespace) -> None:
                 "cos_std": float(v.std(ddof=0)),
                 "steps_mean": steps_m,
                 "rank": float(ranks[mi]),
-                "vs_full": None if mname == "Full DyNA-LNS" else st_map[mname],
+                "vs_full": None if mname == "Full AG-LNS" else st_map[mname],
             }
         md.append("")
 

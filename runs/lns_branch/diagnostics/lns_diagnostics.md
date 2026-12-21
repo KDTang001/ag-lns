@@ -1,4 +1,4 @@
-# DyNA-LNS Priority-2 Diagnostics & Non-Neural Operator Ablation Report
+# AG-LNS Priority-2 Diagnostics & Non-Neural Operator Ablation Report
 
 > **Scope**: Diagnoses using existing post-fix codebase (`311b11c` + `profile_timing`) and unchanged 4-seed checkpoints (`{101, 202, 303, 404}`). Paired CIs use `B=20,000` bootstrap resamples.
 

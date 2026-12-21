@@ -1,5 +1,5 @@
 """Scale-Invariant Cached Spatial Features, Normalized Adjoint Channels,
-and Candidate Operational Descriptors for DyNA-LNS & MLP-PPO Controllers.
+and Candidate Operational Descriptors for AG-LNS & MLP-PPO Controllers.
 """
 from __future__ import annotations
 

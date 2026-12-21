@@ -1,4 +1,4 @@
-"""Decoupled Hierarchical Actor-Critic Controllers for DyNA-LNS:
+"""Decoupled Hierarchical Actor-Critic Controllers for AG-LNS:
   - NeuralLNSController: Sparse Spatiotemporal GNN + Trajectory Segment/Halo Pooler +
                          Cross-Candidate Self-Attention + Masked Factored Actor & Critic
   - MLPLNSController:    Identical Attention + Actor-Critic Heads operating strictly on
@@ -321,7 +321,7 @@ def _pool_candidate_spatial(
 
 
 class NeuralLNSController(nn.Module):
-    """Spatiotemporal Sparse GNN + Fleet-Attention LNS Orchestrator (DyNA-LNS)."""
+    """Spatiotemporal Sparse GNN + Fleet-Attention LNS Orchestrator (AG-LNS)."""
 
     def __init__(
         self,

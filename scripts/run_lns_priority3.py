@@ -25,10 +25,10 @@ import numpy as np
 from scipy.stats import friedmanchisquare, wilcoxon
 import torch
 
-from dyna_search.solvers.baselines import solve_fab_dp
-from dyna_search.solvers.dyna_lns import solve_dyna_lns
-from dyna_search.solvers.feasibility import check_plan_feasibility
-from dyna_search.solvers.lns_ops import OP_NAMES
+from ag_lns.solvers.baselines import solve_fab_dp
+from ag_lns.solvers.ag_lns import solve_ag_lns
+from ag_lns.solvers.feasibility import check_plan_feasibility
+from ag_lns.solvers.lns_ops import OP_NAMES
 from scripts.run_lns_benchmarks import (
     TRAIN_SEEDS,
     _load_controller,
@@ -53,7 +53,7 @@ CORE_SUITE_NAMES = ("Vortex25_2s", "DEM25_2s", "Real-A_2s", "Real-C_2s")
 EXTRA_SUITE_NAMES = ("Smooth64_5s", "Real-A_4s", "Real-B_2s", "Real-C_4s", "ZeroShot_100x100_8s")
 
 NEURAL_METHOD_SPECS: List[Tuple[str, str, str, str]] = [
-    # (display_name, ckpt_type, dyna_lns_mode, op3_mode)
+    # (display_name, ckpt_type, ag_lns_mode, op3_mode)
     ("Static-GNN-PPO (Fast)", "static_gnn", "neural_static", "allow"),
     ("Dynamic-GNN-Eff (Fast)", "dynamic_gnn_eff", "neural_dynamic", "allow"),
     ("Dynamic-GNN-Fixed (Fast)", "dynamic_gnn", "neural_dynamic", "allow"),
@@ -167,7 +167,7 @@ def _make_nonneural_runner(mode: str, op3_mode: str, b_s: float):
 
     def _lns(inst, sd):
         lg: List[Tuple[float, float]] = []
-        p, _, meta = solve_dyna_lns(
+        p, _, meta = solve_ag_lns(
             inst,
             mode=mode,
             wall_budget_s=b_s,
@@ -186,7 +186,7 @@ def _make_nonneural_runner(mode: str, op3_mode: str, b_s: float):
 def _make_neural_runner(mode: str, op3_mode: str, ctrl: torch.nn.Module, device: torch.device, b_s: float):
     def _lns(inst, sd):
         lg: List[Tuple[float, float]] = []
-        p, _, meta = solve_dyna_lns(
+        p, _, meta = solve_ag_lns(
             inst,
             mode=mode,
             controller=ctrl,
@@ -225,7 +225,7 @@ def run_timing_worker(args: argparse.Namespace) -> None:
         ("dynamic_gnn", "neural_dynamic"),
         ("dynamic_gnn", "hybrid_alns_gnn"),
     ):
-        solve_dyna_lns(
+        solve_ag_lns(
             w_inst, mode=mode, controller=ctrls[m_k], device=device,
             max_macro_steps=4, seed=0, op3_mode="budget_gated", profile_timing=True,
         )
@@ -253,7 +253,7 @@ def run_timing_worker(args: argparse.Namespace) -> None:
         for mname, mode, ctrl, op3_mode in methods:
             rows = []
             for idx, inst in enumerate(insts):
-                _, _, meta = solve_dyna_lns(
+                _, _, meta = solve_ag_lns(
                     inst,
                     mode=mode,
                     controller=ctrl,
@@ -412,7 +412,7 @@ def run_aggregate(args: argparse.Namespace) -> None:
                     neural_data[sname].setdefault(mname, []).append(rec)
 
     md: List[str] = [
-        "# DyNA-LNS Priority-3 Evaluation Report: Speedup, Op3 Budget Gating & Hybrid Neural-LNS\n",
+        "# AG-LNS Priority-3 Evaluation Report: Speedup, Op3 Budget Gating & Hybrid Neural-LNS\n",
         "> **Scope**: Uses unchanged 4-seed checkpoints (`{101, 202, 303, 404}`), Priority-3 vectorized spatial pooling + `plan_ver` caching + shared epoch fields, `op3_mode` gating (`escape_stag_thresh=4, escape_min_rem_frac=0.25`), and stagnation-triggered Hybrid-ALNS (`hybrid_stag_trig=2, hybrid_cooldown=2`). Paired CIs use `B=20,000` bootstrap resamples and exact instance-seed matching (`seed=5000+idx`).\n",
     ]
     summary: Dict[str, Any] = {"suites": {}, "timing_comparison": {}}

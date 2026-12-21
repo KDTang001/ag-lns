@@ -1,4 +1,4 @@
-"""Generate redesigned publication-grade Fig. 1 for DyNA-LNS (ESWA manuscript).
+"""Generate redesigned publication-grade Fig. 1 for AG-LNS (ESWA manuscript).
 
 Visual design synthesizes:
   - Single-canvas spatial overlay of incumbent vs. repaired trajectory with
@@ -36,15 +36,15 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from dyna_search.env.real_dem import generate_real_dem_pair
-from dyna_search.solvers.absrr import (
+from ag_lns.env.real_dem import generate_real_dem_pair
+from ag_lns.solvers.absrr import (
     TimeStratifiedPheromone,
     construct_greedy_initial_plan,
     eval_window_cos,
     perturb_and_repair,
     populate_cache,
 )
-from dyna_search.solvers.feasibility import check_trajectory_feasibility
+from ag_lns.solvers.feasibility import check_trajectory_feasibility
 
 OUT_DIR = os.path.join(ROOT, "paper_eswa", "figures")
 os.makedirs(OUT_DIR, exist_ok=True)

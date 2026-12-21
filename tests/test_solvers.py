@@ -2,9 +2,9 @@
 import numpy as np
 import pytest
 
-from dyna_search.env.generators import generate_ma_ospv_instance, generate_ngasp_suite_instance
-from dyna_search.env.adjoint import evaluate_cos
-from dyna_search.solvers.absrr import (
+from ag_lns.env.generators import generate_ma_ospv_instance, generate_ngasp_suite_instance
+from ag_lns.env.adjoint import evaluate_cos
+from ag_lns.solvers.absrr import (
     construct_greedy_initial_plan,
     fba_bsrr_window,
     find_feasible_path_with_rollback,
@@ -12,7 +12,7 @@ from dyna_search.solvers.absrr import (
     solve_perturbative_aco,
     solve_random_perturb_repair,
 )
-from dyna_search.solvers.baselines import (
+from ag_lns.solvers.baselines import (
     solve_acs,
     solve_cmv,
     solve_dacs,
@@ -21,7 +21,7 @@ from dyna_search.solvers.baselines import (
     solve_greedy_vis,
     solve_pdg,
 )
-from dyna_search.solvers.feasibility import check_plan_feasibility, check_trajectory_feasibility
+from ag_lns.solvers.feasibility import check_plan_feasibility, check_trajectory_feasibility
 
 
 @pytest.mark.parametrize("discount", [1.0, 0.96])
@@ -136,9 +136,9 @@ def test_smooth_kinematic_turn_constraints():
 
 def test_perturb_and_repair_exact_adjoint_and_strict_local_monotonicity():
     """Verify q cache is exact before/after every perturb_and_repair window and every local move strictly ascends COS."""
-    import dyna_search.solvers.absrr as absrr_mod
-    from dyna_search.env.adjoint import backward_adjoint, forward_belief
-    from dyna_search.solvers.absrr import _optimize_single_agent_step, _path_turn_feasible
+    import ag_lns.solvers.absrr as absrr_mod
+    from ag_lns.env.adjoint import backward_adjoint, forward_belief
+    from ag_lns.solvers.absrr import _optimize_single_agent_step, _path_turn_feasible
 
     for max_turn in (None, 60.0):
         inst = generate_ma_ospv_instance(
@@ -238,8 +238,8 @@ def test_independent_feasibility_checker_detects_all_violations():
 def test_deadend_trap_seeds_and_rollback_feasibility():
     """Verify exact d_max survival pruning & rollback eliminate dead-end traps on Suite 5A problem seeds."""
     import torch
-    from dyna_search.models.gnn import DynamicSearchGNN, StaticNGASPNet
-    from dyna_search.solvers.dyna_solver import solve_dyna_search, solve_ngasp
+    from ag_lns.models.gnn import DynamicSearchGNN, StaticNGASPNet
+    from ag_lns.solvers.dyna_solver import solve_dyna_search, solve_ngasp
 
     dyna_m = DynamicSearchGNN(hidden_dim=16, num_layers=2, logit_scale=3.0)
     ngasp_m = StaticNGASPNet(hidden_dim=16, num_layers=2)
@@ -319,8 +319,8 @@ def test_classical_fab_and_random_perturb_baselines(max_turn):
 def test_equal_wall_clock_budget_and_anytime_logs():
     """Verify wall_budget_s + anytime_log across all iterative solvers under strict feasibility."""
     import torch
-    from dyna_search.models.gnn import DynamicSearchGNN, StaticNGASPNet
-    from dyna_search.solvers.dyna_solver import solve_dyna_search, solve_ngasp
+    from ag_lns.models.gnn import DynamicSearchGNN, StaticNGASPNet
+    from ag_lns.solvers.dyna_solver import solve_dyna_search, solve_ngasp
 
     inst = generate_ma_ospv_instance(
         grid_h=14, grid_w=14, horizon=20, num_agents=2, heterogeneous=True,
@@ -394,7 +394,7 @@ def test_equal_wall_clock_budget_and_anytime_logs():
 def test_anytime_sampling_and_wallclock_budget_no_leak():
     """Verify causal anytime sampling (no future leak) and WallClockBudget post-deadline rejection."""
     import time
-    from dyna_search.solvers.absrr import WallClockBudget, construct_greedy_initial_plan
+    from ag_lns.solvers.absrr import WallClockBudget, construct_greedy_initial_plan
     from scripts.run_p1_experiments import _sample_anytime
 
     log = [(0.45, 0.31), (1.20, 0.48), (1.95, 0.52)]
@@ -419,8 +419,8 @@ def test_anytime_sampling_and_wallclock_budget_no_leak():
 def test_fast_dp_kernels_exact_equivalence_and_escape(max_turn):
     """Verify fast precomputed DP kernels match reference kernels to <1e-12 and support DP escape."""
     import torch
-    from dyna_search.models.gnn import DynamicSearchGNN
-    from dyna_search.solvers._numba_kernels import (
+    from ag_lns.models.gnn import DynamicSearchGNN
+    from ag_lns.solvers._numba_kernels import (
         HAS_NUMBA,
         precompute_agent_step_rewards_fast_njit,
         precompute_agent_step_rewards_njit,
@@ -429,8 +429,8 @@ def test_fast_dp_kernels_exact_equivalence_and_escape(max_turn):
         solve_turn_dp_active_njit,
         solve_turn_dp_njit,
     )
-    from dyna_search.solvers.absrr import construct_greedy_initial_plan, get_turn_dmax, get_turn_succ_tables, get_vis_decay_tables
-    from dyna_search.solvers.dyna_solver import solve_dyna_search
+    from ag_lns.solvers.absrr import construct_greedy_initial_plan, get_turn_dmax, get_turn_succ_tables, get_vis_decay_tables
+    from ag_lns.solvers.dyna_solver import solve_dyna_search
 
     if HAS_NUMBA:
         inst = generate_ma_ospv_instance(

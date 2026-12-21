@@ -27,13 +27,13 @@ import numpy as np
 from scipy.stats import friedmanchisquare
 import torch
 
-from dyna_search.env.generators import generate_ma_ospv_instance
-from dyna_search.models.lns_controller import MLPLNSController, NeuralLNSController
-from dyna_search.solvers.baselines import solve_fab_dp
-from dyna_search.solvers.dyna_lns import ALNSConfig, solve_dyna_lns
-from dyna_search.solvers.feasibility import check_plan_feasibility
-from dyna_search.solvers.lns_ops import OP_NAMES
-from dyna_search.training.lns_ppo import LNSPPOConfig, train_lns_ppo
+from ag_lns.env.generators import generate_ma_ospv_instance
+from ag_lns.models.lns_controller import MLPLNSController, NeuralLNSController
+from ag_lns.solvers.baselines import solve_fab_dp
+from ag_lns.solvers.ag_lns import ALNSConfig, solve_ag_lns
+from ag_lns.solvers.feasibility import check_plan_feasibility
+from ag_lns.solvers.lns_ops import OP_NAMES
+from ag_lns.training.lns_ppo import LNSPPOConfig, train_lns_ppo
 from scripts.run_lns_benchmarks import (
     TRAIN_SEEDS,
     _warmup_numba,
@@ -61,7 +61,7 @@ EXTRA_SUITE_NAMES = ("Smooth64_5s", "Real-A_4s", "Real-B_2s", "Real-C_4s", "Zero
 MODEL_TYPES = ("hybrid_mlp", "hybrid_static_gnn", "hybrid_dynamic_gnn")
 
 NEURAL_EVAL_SPECS: List[Tuple[str, str, str, str]] = [
-    # (display_name, source_tag, ckpt_subdir, dyna_lns_mode)
+    # (display_name, source_tag, ckpt_subdir, ag_lns_mode)
     ("Hybrid-Old-GNN (No-Op3)", "old", "dynamic_gnn", "hybrid_alns_gnn"),
     ("Hybrid-Spec-MLP (No-Op3)", "new", "hybrid_mlp", "hybrid_alns_mlp"),
     ("Hybrid-Spec-Static (No-Op3)", "new", "hybrid_static_gnn", "hybrid_alns_static"),
@@ -272,7 +272,7 @@ def _make_nn_runner(mode: str, op3_mode: str, b_s: float, cfg_kw: Optional[Dict[
 
     def _lns(inst, sd):
         lg: List[Tuple[float, float]] = []
-        p, _, meta = solve_dyna_lns(
+        p, _, meta = solve_ag_lns(
             inst, mode=mode, wall_budget_s=b_s, dp_warmstart_frac=0.15, tol_max=0.0,
             alns_cfg=acfg, op3_mode=op3_mode, seed=sd, anytime_log=lg,
         )
@@ -283,7 +283,7 @@ def _make_nn_runner(mode: str, op3_mode: str, b_s: float, cfg_kw: Optional[Dict[
 def _make_h_runner(mode: str, ctrl: torch.nn.Module, device: torch.device, b_s: float):
     def _lns(inst, sd):
         lg: List[Tuple[float, float]] = []
-        p, _, meta = solve_dyna_lns(
+        p, _, meta = solve_ag_lns(
             inst, mode=mode, controller=ctrl, device=device, wall_budget_s=b_s,
             dp_warmstart_frac=0.15, tol_max=0.0, op3_mode="disable",
             hybrid_stag_trig=2, hybrid_cooldown=2, seed=sd, anytime_log=lg,

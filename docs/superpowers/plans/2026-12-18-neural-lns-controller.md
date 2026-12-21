@@ -1,8 +1,8 @@
-# DyNA-LNS Implementation Plan
+# AG-LNS Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:subagent-driven-development` (recommended) or `superpowers:executing-plans` to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Refactor `DyNA-Search` on branch `feat/neural-lns-controller` into a decoupled Neural Large Neighborhood Search controller (`DyNA-LNS`) paired with Theorem-1 exact incremental window evaluation, strict budget accounting, Ropke–Pisinger Adaptive-ALNS baselines, and 16-step bootstrapped Semi-MDP PPO.
+**Goal:** Refactor `DyNA-Search` on branch `feat/neural-lns-controller` into a decoupled Neural Large Neighborhood Search controller (`AG-LNS`) paired with Theorem-1 exact incremental window evaluation, strict budget accounting, Ropke–Pisinger Adaptive-ALNS baselines, and 16-step bootstrapped Semi-MDP PPO.
 
 **Architecture:** Separate global combinatorial search orchestration (selecting operator `Op0..Op3`, target agent/pair window slot, and exploration scale) from exact mathematical path/effort execution (`score_fov_neighbors_njit`, `dp_single_agent_pass`, `fba_bsrr_window`, Corollary-1 water-filling). Run an empirical Stage-3 non-neural competitiveness gate against `Classical FAB-DP` before training `MLP-PPO`, `Static-GNN-PPO (H_0)`, and `Dynamic-GNN-PPO (H_m)`.
 
@@ -32,8 +32,8 @@
 ### Task 1 (Stage 1): Incremental Window Exact COS, `LNSWorkspace`, & Strict Warmstart Cutoff
 
 **Files:**
-- Modify: `dyna_search/solvers/_numba_kernels.py` (append incremental window forward/COS kernels)
-- Modify: `dyna_search/solvers/absrr.py` (lines 82–170 `WallClockBudget`, lines 754–938 `fba_bsrr_window`, lines 1672–1782 `construct_dp_warmstart_plan`)
+- Modify: `ag_lns/solvers/_numba_kernels.py` (append incremental window forward/COS kernels)
+- Modify: `ag_lns/solvers/absrr.py` (lines 82–170 `WallClockBudget`, lines 754–938 `fba_bsrr_window`, lines 1672–1782 `construct_dp_warmstart_plan`)
 - Test: `tests/test_neural_lns.py` (Create)
 
 **Interfaces:**
@@ -70,7 +70,7 @@ Expected: FAIL (`ImportError` / missing functions)
 
 Write `eval_window_exact_cos_njit` (propagating `b[t]` strictly across `t_a..t_b`, returning `1 - dot(S[t_b]*b[t_b], q[t_b])` for `discount == 1.0` and `prefix_cos[t_a] + sum_{t=t_a}^{t_b} c_t <1-S_t, b_t> + dot(S[t_b]*b[t_b], c[t_b]-q[t_b])` for `discount < 1.0`) and `sync_full_cache_from_window_njit`. Also update `fba_bsrr_window_njit` so even when `sync_full_cache=False` and `modified_any`, it uses exact window COS re-anchoring if requested (zero delta accumulation drift) while keeping existing `sync_full_cache=True` bit-identical.
 
-- [ ] **Step 4: Update `WallClockBudget`, `construct_dp_warmstart_plan`, and add `LNSWorkspace` / `eval_window_cos` in `dyna_search/solvers/absrr.py`**
+- [ ] **Step 4: Update `WallClockBudget`, `construct_dp_warmstart_plan`, and add `LNSWorkspace` / `eval_window_cos` in `ag_lns/solvers/absrr.py`**
 
 Add `accept_deadline: Optional[float] = None` to `WallClockBudget.try_accept`, add `cos_at_budget` (updated strictly only when `now <= self.deadline`) and helper `finalize_timing() -> Dict[str, float]` (`cos_at_budget`, `last_accept_s`, `returned_s`, `budget_overrun_s`). In `construct_dp_warmstart_plan`, pass `accept_deadline=eff_dl` to every `budget.try_accept(...)` call and break cleanly when past `eff_dl`. Add `LNSWorkspace(inst, plan)` holding reusable `(T, N)` buffers, `eff_pad`, `prefix_cos`, `sync_prefix_cos()`, `backup()` / `restore()` snapshot helpers, and `retreat_window_q()` / `sync_accepted_window()`.
 
@@ -82,7 +82,7 @@ Expected: `45 passed` (`43` existing + `2` new Stage-1 tests).
 - [ ] **Step 6: Commit Stage 1**
 
 ```bash
-git add dyna_search/solvers/_numba_kernels.py dyna_search/solvers/absrr.py tests/test_neural_lns.py
+git add ag_lns/solvers/_numba_kernels.py ag_lns/solvers/absrr.py tests/test_neural_lns.py
 git commit -m "feat(lns): add Theorem-1 exact incremental window evaluation and strict warmstart deadlines"
 ```
 
@@ -91,7 +91,7 @@ git commit -m "feat(lns): add Theorem-1 exact incremental window evaluation and 
 ### Task 2 (Stage 2a): Shared Acceptance Criterion, Candidate Windows & `Op0..Op3` Library
 
 **Files:**
-- Create: `dyna_search/solvers/lns_ops.py`
+- Create: `ag_lns/solvers/lns_ops.py`
 - Modify: `tests/test_neural_lns.py`
 
 **Interfaces:**
@@ -114,9 +114,9 @@ Add tests pinning:
 - [ ] **Step 2: Run tests to verify expected failure**
 
 Run: `python -m pytest tests/test_neural_lns.py -v`
-Expected: FAIL (`ModuleNotFoundError: No module named 'dyna_search.solvers.lns_ops'`)
+Expected: FAIL (`ModuleNotFoundError: No module named 'ag_lns.solvers.lns_ops'`)
 
-- [ ] **Step 3: Implement `dyna_search/solvers/lns_ops.py`**
+- [ ] **Step 3: Implement `ag_lns/solvers/lns_ops.py`**
 
 Implement:
 - `LNSAcceptanceCriterion` (supports `tol_max=0.0` pure hill-climbing or linear-decay threshold accepting shared across all 6 controllers).
@@ -133,16 +133,16 @@ Run: `python -m pytest tests/test_neural_lns.py -v`
 Expected: PASS
 
 ```bash
-git add dyna_search/solvers/lns_ops.py tests/test_neural_lns.py
+git add ag_lns/solvers/lns_ops.py tests/test_neural_lns.py
 git commit -m "feat(lns): implement Op0-Op3 incremental operators with exact Op2 dual-strip semantics"
 ```
 
 ---
 
-### Task 3 (Stage 2b): Unified `solve_dyna_lns` Engine & Classical Non-Neural Controllers
+### Task 3 (Stage 2b): Unified `solve_ag_lns` Engine & Classical Non-Neural Controllers
 
 **Files:**
-- Create: `dyna_search/solvers/dyna_lns.py`
+- Create: `ag_lns/solvers/ag_lns.py`
 - Modify: `tests/test_neural_lns.py`
 
 **Interfaces:**
@@ -150,7 +150,7 @@ git commit -m "feat(lns): implement Op0-Op3 incremental operators with exact Op2
 - Produces:
   - `@dataclass ALNSConfig` (`seg_len=8, rho=0.2, scores=(10.0, 5.0, 1.0, 0.0), p_min=0.03, stag_escape_thresh=3`)
   - `AdaptiveALNSPolicy` & `HeuristicALNSPolicy` & `RandomLNSPolicy`
-  - `solve_dyna_lns(inst, mode="adaptive_alns", controller=None, device=None, wall_budget_s=None, max_macro_steps=None, dp_warmstart_frac=0.15, tol_max=0.004, alns_cfg=None, seed=0, anytime_log=None, return_metrics=False) -> Tuple[PlanState, List[float], Dict[str, Any]]`
+  - `solve_ag_lns(inst, mode="adaptive_alns", controller=None, device=None, wall_budget_s=None, max_macro_steps=None, dp_warmstart_frac=0.15, tol_max=0.004, alns_cfg=None, seed=0, anytime_log=None, return_metrics=False) -> Tuple[PlanState, List[float], Dict[str, Any]]`
 
 - [ ] **Step 1: Write failing Stage-2b tests in `tests/test_neural_lns.py`**
 
@@ -161,9 +161,9 @@ git commit -m "feat(lns): implement Op0-Op3 incremental operators with exact Op2
 Run: `python -m pytest tests/test_neural_lns.py::test_adaptive_alns_ropke_pisinger_and_budget_stats -v`
 Expected: FAIL (`ModuleNotFoundError`)
 
-- [ ] **Step 3: Implement `dyna_search/solvers/dyna_lns.py`**
+- [ ] **Step 3: Implement `ag_lns/solvers/ag_lns.py`**
 
-Implement `AdaptiveALNSPolicy` (roulette-wheel weights over `op`, `tier`, `temp_tier`, updated every `seg_len=8` steps), `HeuristicALNSPolicy`, `RandomLNSPolicy`, and `solve_dyna_lns` with clean hooks ready for `neural_dynamic`, `neural_static`, and `mlp_ppo` controllers in Stage 4 (plus `enabled_ops` mask for `w/o Op1/Op2/Op3` ablations!).
+Implement `AdaptiveALNSPolicy` (roulette-wheel weights over `op`, `tier`, `temp_tier`, updated every `seg_len=8` steps), `HeuristicALNSPolicy`, `RandomLNSPolicy`, and `solve_ag_lns` with clean hooks ready for `neural_dynamic`, `neural_static`, and `mlp_ppo` controllers in Stage 4 (plus `enabled_ops` mask for `w/o Op1/Op2/Op3` ablations!).
 
 - [ ] **Step 4: Run full pytest suite (`43+` tests) and commit**
 
@@ -171,7 +171,7 @@ Run: `python -m pytest -v`
 Expected: all passing (`47 passed`).
 
 ```bash
-git add dyna_search/solvers/dyna_lns.py tests/test_neural_lns.py
+git add ag_lns/solvers/ag_lns.py tests/test_neural_lns.py
 git commit -m "feat(lns): add Adaptive-ALNS (Ropke-Pisinger), Heuristic-ALNS, and Random-LNS solvers"
 ```
 
@@ -184,7 +184,7 @@ git commit -m "feat(lns): add Adaptive-ALNS (Ropke-Pisinger), Heuristic-ALNS, an
 - Run output: `runs/lns_branch/non_neural_gate.{json,md}` (and inspect timings!)
 
 **Interfaces:**
-- Consumes: `solve_dyna_lns`, `solve_fab_dp`, `REAL_DEM_GROUP_CONFIGS`, `build_real_dem_suite`, `evaluate_plan_under_true_los`, benchmark suites from `run_p1_experiments.py`
+- Consumes: `solve_ag_lns`, `solve_fab_dp`, `REAL_DEM_GROUP_CONFIGS`, `build_real_dem_suite`, `evaluate_plan_under_true_los`, benchmark suites from `run_p1_experiments.py`
 
 - [ ] **Step 1: Add `--stage non_neural_gate` to `scripts/run_lns_benchmarks.py`**
 
@@ -212,7 +212,7 @@ git commit -m "chore(lns): add Stage-3 non-neural gate benchmarks vs FAB-DP"
 ### Task 5 (Stage 4a): Normalized Spatial Features & Candidate Descriptors (`lns_features.py`)
 
 **Files:**
-- Create: `dyna_search/models/lns_features.py`
+- Create: `ag_lns/models/lns_features.py`
 - Modify: `tests/test_neural_lns.py`
 
 **Interfaces:**
@@ -230,7 +230,7 @@ git commit -m "chore(lns): add Stage-3 non-neural gate benchmarks vs FAB-DP"
 
 ```bash
 python -m pytest tests/test_neural_lns.py -v
-git add dyna_search/models/lns_features.py tests/test_neural_lns.py
+git add ag_lns/models/lns_features.py tests/test_neural_lns.py
 git commit -m "feat(lns): add cached static graph features, normalized q_g, and candidate descriptors"
 ```
 
@@ -239,7 +239,7 @@ git commit -m "feat(lns): add cached static graph features, normalized q_g, and 
 ### Task 6 (Stage 4b): `NeuralLNSController` & `MLPLNSController` Models (`lns_controller.py`)
 
 **Files:**
-- Create: `dyna_search/models/lns_controller.py`
+- Create: `ag_lns/models/lns_controller.py`
 - Modify: `tests/test_neural_lns.py`
 
 **Interfaces:**
@@ -259,21 +259,21 @@ git commit -m "feat(lns): add cached static graph features, normalized q_g, and 
 
 ```bash
 python -m pytest tests/test_neural_lns.py -v
-git add dyna_search/models/lns_controller.py tests/test_neural_lns.py
+git add ag_lns/models/lns_controller.py tests/test_neural_lns.py
 git commit -m "feat(lns): implement NeuralLNSController (GNN+Attention+Actor-Critic) and MLPLNSController"
 ```
 
 ---
 
-### Task 7 (Stage 4c): Wire Neural Modes into `dyna_lns.py` & Implement Bootstrapped PPO (`lns_ppo.py`)
+### Task 7 (Stage 4c): Wire Neural Modes into `ag_lns.py` & Implement Bootstrapped PPO (`lns_ppo.py`)
 
 **Files:**
-- Modify: `dyna_search/solvers/dyna_lns.py` (enable `neural_dynamic`, `neural_static`, `mlp_ppo` + `on_chunk_callback` / resumable state for 16-step training rollouts!)
-- Create: `dyna_search/training/lns_ppo.py`
+- Modify: `ag_lns/solvers/ag_lns.py` (enable `neural_dynamic`, `neural_static`, `mlp_ppo` + `on_chunk_callback` / resumable state for 16-step training rollouts!)
+- Create: `ag_lns/training/lns_ppo.py`
 - Modify: `tests/test_neural_lns.py`
 
 **Interfaces:**
-- Consumes: `solve_dyna_lns`, `NeuralLNSController`, `MLPLNSController`, `extract_lns_graph_features`
+- Consumes: `solve_ag_lns`, `NeuralLNSController`, `MLPLNSController`, `extract_lns_graph_features`
 - Produces:
   - `LNSPPOConfig(lr=3e-4, lr_min=3e-5, clip_eps=0.15, ppo_epochs=4, rollout_chunk=16, batch_chunks=4, gamma_rl=1.0, gae_lambda=0.92, target_kl=0.02, vf_coef=0.5, entropy_coef=0.015, reward_mode="fixed_budget")`
   - `train_lns_ppo(controller, train_sampler, val_instances, cfg, device, ...) -> Tuple[nn.Module, List[Dict]]` supporting **16-step chunked GAE with Critic bootstrap** until true `wall_budget_train` termination, both `fixed_budget` and `efficiency` reward modes, curriculum across `n=16..36, K=2..5, Q=2..10, 2.5D DEM & max_turn_deg`, and equal-time validation early stopping vs `Adaptive-ALNS`.
@@ -283,13 +283,13 @@ git commit -m "feat(lns): implement NeuralLNSController (GNN+Attention+Actor-Cri
 `test_lns_ppo_chunk_bootstrapping_and_gradients`:
 Runs a 2-chunk episode (`wall_budget_s` enough for >16 steps -> triggers chunk flush at `m=16` with `done=False` bootstrap `V(S_16)`, resumes exact same `current_plan`/`best_plan`/`pheromone`, ends at budget with `done=True` bootstrap `0.0`), verifies GAE math & PPO parameter updates on both `FixedBudget-PPO` and `Eff-PPO`, plus `neural_static` reuses `H_0` without calling `encode_spatial` for `m > 0`.
 
-- [ ] **Step 2: Run test to verify failure, implement wiring in `dyna_lns.py` + `lns_ppo.py`, run full `pytest -v`, and commit**
+- [ ] **Step 2: Run test to verify failure, implement wiring in `ag_lns.py` + `lns_ppo.py`, run full `pytest -v`, and commit**
 
 Run: `python -m pytest -v`
 Expected: ALL tests (`43` baseline + new `test_neural_lns.py` suite) PASS cleanly!
 
 ```bash
-git add dyna_search/solvers/dyna_lns.py dyna_search/training/lns_ppo.py tests/test_neural_lns.py
+git add ag_lns/solvers/ag_lns.py ag_lns/training/lns_ppo.py tests/test_neural_lns.py
 git commit -m "feat(lns): add 16-step bootstrapped Semi-MDP PPO and static/dynamic/MLP controller modes"
 ```
 
@@ -311,5 +311,5 @@ Ensure all tables compute Friedman chi2/p, Holm-adjusted paired Wilcoxon, `cos_a
 
 ## Self-Review Check (Completed Against Spec)
 - Every Section 3 & 4 requirement (15% strict warmstart, incremental COS parity, `Op2` dual strip + both orders, shared `LNSAcceptanceCriterion`, Ropke–Pisinger `Adaptive-ALNS`, `MLP-PPO`, `Static-GNN H_0`, `Dynamic-GNN H_m`, `FixedBudget-PPO` vs `Eff-PPO`, 16-step Critic-bootstrapped rollouts, Stage-3 non-neural gate, `Real-A/B/C` 2s/4s + Flat-Terrain Planning) maps 1-to-1 to Tasks 1–8.
-- Function & parameter names match across Tasks 1–7 (`LNSWorkspace`, `eval_window_cos`, `LNSAcceptanceCriterion`, `AdaptiveALNSPolicy`, `solve_dyna_lns`, `NeuralLNSController`, `MLPLNSController`, `LNSPPOConfig`, `train_lns_ppo`).
+- Function & parameter names match across Tasks 1–7 (`LNSWorkspace`, `eval_window_cos`, `LNSAcceptanceCriterion`, `AdaptiveALNSPolicy`, `solve_ag_lns`, `NeuralLNSController`, `MLPLNSController`, `LNSPPOConfig`, `train_lns_ppo`).
 - No `TBD` placeholders or missing assertions; Stage 3 explicitly gates Stage 4+ neural work.

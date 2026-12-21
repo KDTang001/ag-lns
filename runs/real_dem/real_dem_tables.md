@@ -1,6 +1,6 @@
 # Simulated search on Mapzen elevation data
 
-The [manifest](../../dyna_search/data/real_dem_manifest.json) identifies the AWS Skadi tiles, compressed-file hashes and crop coordinates. [Mapzen](https://github.com/tilezen/joerd/blob/master/docs/data-sources.md) combines elevation sources. Individual crop lineage is unverified. The 40 × 40 grids use nominal 30 m spacing. Target motion, sensing and aircraft motion are simulated.
+The [manifest](../../ag_lns/data/real_dem_manifest.json) identifies the AWS Skadi tiles, compressed-file hashes and crop coordinates. [Mapzen](https://github.com/tilezen/joerd/blob/master/docs/data-sources.md) combines elevation sources. Individual crop lineage is unverified. The 40 × 40 grids use nominal 30 m spacing. Target motion, sensing and aircraft motion are simulated.
 
 ## Terrain and sampling
 

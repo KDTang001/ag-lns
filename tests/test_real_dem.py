@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from dyna_search.env.real_dem import (
+from ag_lns.env.real_dem import (
     REAL_DEM_GROUP_CONFIGS,
     build_real_dem_suite,
     compute_fleet_coordination_metrics,
@@ -16,8 +16,8 @@ from dyna_search.env.real_dem import (
     load_real_dem_manifest,
     load_real_dem_patch,
 )
-from dyna_search.solvers.baselines import solve_cmv, solve_fab_dp
-from dyna_search.solvers.feasibility import check_plan_feasibility
+from ag_lns.solvers.baselines import solve_cmv, solve_fab_dp
+from ag_lns.solvers.feasibility import check_plan_feasibility
 
 
 def test_real_dem_manifest_and_patches_valid():

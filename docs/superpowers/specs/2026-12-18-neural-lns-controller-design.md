@@ -1,4 +1,4 @@
-# DyNA-LNS Design Spec: Decoupled Neural Large Neighborhood Search Controller for Multi-Agent Dynamic Target Search
+# AG-LNS Design Spec: Decoupled Neural Large Neighborhood Search Controller for Multi-Agent Dynamic Target Search
 
 - **Branch**: `feat/neural-lns-controller` (branched from `main` @ `a4cca60`; `main` remains untouched and preserved)
 - **Date**: 2026-12-18
@@ -21,7 +21,7 @@ Empirical benchmarks on `main` (`Journal`, `P1`, and `Mapzen Real-A/B/C`) reveal
 
 ## 2. Core Design Principle ("Clean Separation of Labor")
 
-Switch from **per-edge path prior injection** to **Decoupled Hierarchical Neural Large Neighborhood Search (`DyNA-LNS`)**:
+Switch from **per-edge path prior injection** to **Decoupled Hierarchical Neural Large Neighborhood Search (`AG-LNS`)**:
 
 - **Mathematical Execution Layer (`Numba + Exact Adjoint + DP + FBA-BSRR`)** owns **all trajectory generation and local effort allocation**:
   - `score_fov_neighbors_njit`, Corollary-1 water-filling, `dp_single_agent_pass`, and strictly feasible `fba_bsrr_window` / `heading_valid_mask` run purely mathematically—zero GNN logits added inside local step sampling.
@@ -47,20 +47,20 @@ We explicitly separate **software engineering acceptance criteria** (required be
 - **H1 (Learned vs Classical Adaptive Control)**: Does `Dynamic-GNN-PPO` beat `Random-LNS`, `Heuristic-ALNS`, and Ropke–Pisinger `Adaptive-ALNS` under matched equal wall-clock budgets?
 - **H2 (GNN Topology vs Plain Feature Network)**: Does `Dynamic-GNN-PPO` outperform an identically trained `MLP-PPO` controller using only trajectory/scalar candidate descriptors (`u_c`) without GNN cell/edge message passing?
 - **H3 (Dynamic Graph Refresh Value)**: Does `Dynamic-GNN-PPO (H_m)` outperform `Static-GNN-PPO (H_0)`?
-- **H4 (Competitiveness vs `FAB-DP` & Reward Choice)**: Are shared LNS operators + `DyNA-LNS` competitive against `Classical FAB-DP` across `Vortex25 (2s)`, `DEM25 (2s)`, `Smooth64 (5s)`, and `Mapzen Real-A/B/C (2.0s / 4.0s)`, and does `FixedBudget-PPO` outperform `Eff-PPO` by avoiding short-myopic bias?
+- **H4 (Competitiveness vs `FAB-DP` & Reward Choice)**: Are shared LNS operators + `AG-LNS` competitive against `Classical FAB-DP` across `Vortex25 (2s)`, `DEM25 (2s)`, `Smooth64 (5s)`, and `Mapzen Real-A/B/C (2.0s / 4.0s)`, and does `FixedBudget-PPO` outperform `Eff-PPO` by avoiding short-myopic bias?
 
 ---
 
 ## 4. Revised Architectural & Experimental Contracts
 
-### 4.1 Strict `<= 15%` Warmstart & Accounting (`dyna_search/solvers/absrr.py`, `dyna_lns.py`)
+### 4.1 Strict `<= 15%` Warmstart & Accounting (`ag_lns/solvers/absrr.py`, `ag_lns.py`)
 `construct_dp_warmstart_plan(..., max_sweeps=1, polish=False)` on `main` only checks `eff_dl` *before* launching `dp_single_agent_pass`, allowing a `0.31s` pass to be accepted past a `0.30s` limit (`dp_deadline`). We fix this cleanly:
 - Add optional `accept_deadline: Optional[float] = None` to `WallClockBudget.try_accept(...)` (or check `time.perf_counter() <= eff_dl` strictly after `dp_single_agent_pass` returns before committing `cand` to warmstart `best`).
 - When `wall_budget_s` is set, time the entire solve (initial plan, 1-sweep DP warmstart capped at `0.15 * wall_budget_s`, feature extraction, GNN inference, LNS operators, feasibility checks, and cache updates) from one `t_start`.
 - Before dispatching high-cost operators (`Op1`, `Op2`, `Op3`), check remaining budget against an exponential/min per-op runtime estimate (or mask in policy / fallback to fast `Op0`) to prevent severe budget overrun from non-preemptive Numba kernels.
 - Track and export both **strict deadline-cut `cos_at_budget`** (anytime score recorded strictly at `elapsed <= wall_budget_s`), `last_accept_s`, `returned_s`, and `budget_overrun_s`.
 
-### 4.2 Exact Incremental Window COS & `Op2` Coupled-Pair Cache Semantics (`dyna_search/solvers/_numba_kernels.py`, `lns_ops.py`)
+### 4.2 Exact Incremental Window COS & `Op2` Coupled-Pair Cache Semantics (`ag_lns/solvers/_numba_kernels.py`, `lns_ops.py`)
 - **Incremental COS Identity**:
   For any operator modifying only `[t_a, t_b]`, `b[0..t_a]` and `q[t_b..T-1]` are invariant. Syncing `b` forward strictly across `[t_a..t_b]` yields exact global COS:
   - `discount == 1.0`: `1.0 - np.dot(S[t_b] * b[t_b], q[t_b])`
@@ -80,7 +80,7 @@ We explicitly separate **software engineering acceptance criteria** (required be
   2. Synchronize `b[t_a..t_b]` and `q[t_b..t_a]` on candidate `S` BEFORE calling joint `[k1, k2]` `fba_bsrr_window(..., sync_full_cache=False)`.
   3. Validate `check_trajectory_feasibility`, effort budgets, and exact COS; perform complete rollback to `work_backup` if rejected by the acceptance criterion.
 
-### 4.3 Shared Acceptance Criterion & Explicit `Adaptive-ALNS` Specification (`dyna_search/solvers/dyna_lns.py`)
+### 4.3 Shared Acceptance Criterion & Explicit `Adaptive-ALNS` Specification (`ag_lns/solvers/ag_lns.py`)
 All 6 controllers (`Random-LNS`, `Heuristic-ALNS`, `Adaptive-ALNS`, `MLP-PPO`, `Static-GNN-PPO`, `Dynamic-GNN-PPO`) share the **identical candidate generator, `Op0..Op3` executor, feasibility check, and two-state acceptance criterion**:
 - Maintain both **`current_plan`** (search trajectory anchor, allowing controlled bounded non-improving transitions for diversification) and **`best_plan`** (strictly monotonic best feasible plan ever found).
 - **Unified Acceptance Rule (`LNSAcceptanceCriterion`, Record-to-Record / Threshold Accepting)**:
@@ -97,9 +97,9 @@ All 6 controllers (`Random-LNS`, `Heuristic-ALNS`, `Adaptive-ALNS`, `MLP-PPO`, `
   3. **`Adaptive-ALNS`**: Ropke–Pisinger adaptive roulette-wheel ALNS.
   4. **`MLP-PPO`**: identical PPO training, `V(S_m)`, candidate vectors `u_c` + direct trajectory summary stats (mean/max segment `phi`, `q`, `b`, `neg_log_S` **without GNN message passing**), self-attention/MLP actor-critic. Isolates **GNN necessity** vs plain RL over scalar features!
   5. **`Static-GNN-PPO (H_0)`**: evaluates GNN cell encoder **once** at `m=0` to freeze spatial cell embeddings `H_0`; `m > 0` pools candidate trajectories over frozen `H_0` + live `u_c`.
-  6. **`Dynamic-GNN-PPO (H_m, DyNA-LNS)`**: full closed-loop spatiotemporal GNN re-encoding whenever `current_plan` / `incumbent` updates.
+  6. **`Dynamic-GNN-PPO (H_m, AG-LNS)`**: full closed-loop spatiotemporal GNN re-encoding whenever `current_plan` / `incumbent` updates.
 
-### 4.4 PPO Reward Revision & 16-Step Bootstrapped Rollouts (`dyna_search/training/lns_ppo.py`)
+### 4.4 PPO Reward Revision & 16-Step Bootstrapped Rollouts (`ag_lns/training/lns_ppo.py`)
 - **Primary Objective: `FixedBudget-PPO`** ($\gamma_{\text{rl}} = 1.0$, finite-horizon within fixed training wall budget `wall_budget_train(n, K, T)`):
   $$r_m = \frac{\mathrm{COS}_{m+1}^{\text{best}} - \mathrm{COS}_m^{\text{best}}}{\max(1 - \mathrm{COS}_0, 10^{-3})}$$
   Notice $\sum_{m=0}^{M-1} r_m = (\mathrm{COS}_{\text{final}}^{\text{best}} - \mathrm{COS}_0) / \max(1 - \mathrm{COS}_0, 10^{-3})$ exactly—with **zero** action-dependent matched-time baseline subtraction inside $r_m$ (avoiding Tucker et al., ICML 2018 bias!).

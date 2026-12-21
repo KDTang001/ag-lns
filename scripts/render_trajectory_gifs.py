@@ -27,14 +27,14 @@ from matplotlib.lines import Line2D
 from matplotlib.markers import MarkerStyle
 from PIL import Image
 
-from dyna_search.env.adjoint import forward_belief
-from dyna_search.env.generators import generate_ma_ospv_instance
-from dyna_search.env.instance import SparseSearchInstance
-from dyna_search.models.gnn import DynamicSearchGNN, StaticNGASPNet
-from dyna_search.solvers.absrr import PlanState, populate_cache
-from dyna_search.solvers.baselines import solve_cmv
-from dyna_search.solvers.feasibility import check_plan_feasibility
-from dyna_search.solvers.dyna_solver import solve_dyna_search, solve_ngasp
+from ag_lns.env.adjoint import forward_belief
+from ag_lns.env.generators import generate_ma_ospv_instance
+from ag_lns.env.instance import SparseSearchInstance
+from ag_lns.models.gnn import DynamicSearchGNN, StaticNGASPNet
+from ag_lns.solvers.absrr import PlanState, populate_cache
+from ag_lns.solvers.baselines import solve_cmv
+from ag_lns.solvers.feasibility import check_plan_feasibility
+from ag_lns.solvers.dyna_solver import solve_dyna_search, solve_ngasp
 
 
 AGENT_COLORS = [

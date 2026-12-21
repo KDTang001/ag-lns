@@ -1,4 +1,4 @@
-"""Bootstrapped Semi-MDP PPO Trainer for DyNA-LNS, Static-GNN-LNS, and MLP-LNS Controllers.
+"""Bootstrapped Semi-MDP PPO Trainer for AG-LNS, Static-GNN-LNS, and MLP-LNS Controllers.
 
 Features:
   - FixedBudget-PPO (primary, finite-horizon gamma=1.0, normalized best-COS delta)
@@ -20,7 +20,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from ..env.instance import SparseSearchInstance
-from ..solvers.dyna_lns import solve_dyna_lns
+from ..solvers.ag_lns import solve_ag_lns
 
 
 @dataclass
@@ -253,7 +253,7 @@ def train_lns_ppo(
         vals: List[float] = []
         for vi, v_inst in enumerate(val_instances):
             for sd in range(n_vseeds):
-                _, _, mr = solve_dyna_lns(
+                _, _, mr = solve_ag_lns(
                     v_inst,
                     mode=ref_mode,
                     wall_budget_s=cfg.val_wall_budget_s,
@@ -274,7 +274,7 @@ def train_lns_ppo(
         scores: List[float] = []
         for vi, v_inst in enumerate(val_instances):
             for sd in range(n_vseeds):
-                _, _, m_ctrl = solve_dyna_lns(
+                _, _, m_ctrl = solve_ag_lns(
                     v_inst,
                     mode=mode,
                     controller=controller,
@@ -318,7 +318,7 @@ def train_lns_ppo(
     for ep in range(1, num_episodes + 1):
         inst = train_sampler(seed + ep * 17)
         wb = cfg.train_wall_budget_s if cfg.train_wall_budget_s is not None else default_train_budget_s(inst)
-        _, _, meta = solve_dyna_lns(
+        _, _, meta = solve_ag_lns(
             inst,
             mode=mode,
             controller=controller,
