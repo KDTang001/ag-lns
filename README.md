@@ -1,124 +1,149 @@
-# DyNA-Search (ADG-Search): Adjoint-Guided Dynamic Neural ACO for Large-Scale Multi-Agent Dynamic Target Search
+# DyNA-LNS: Adjoint-Guided Large Neighborhood Search for Cooperative Detection of a Moving Target
 
-Implementation of the C1 research framework targeting **IEEE TEVC / ESWA / IEEE T-ASE**.
+DyNA-LNS plans where a team of UAVs should fly and how they should divide sensing effort to find a moving target. Its central operation is to **score a local trajectory change against the entire mission** by propagating target probabilities only through the modified time window. The paper’s reference configuration uses uniform neighborhood selection and runs on a CPU without a trained model.
 
-## Key Components
+[Run a small example](#installation-and-reproduction) · [Browse the benchmark tables](runs/paper_final/paper_tables.md) · [Read the manuscript draft](paper_eswa/main.pdf)
 
-- **$O(N)$ Sparse Environment, 2.5D DEM Occlusion & Kinematic Heading Continuity** (`dyna_search/env/instance.py`, `dyna_search/env/generators.py`, `dyna_search/env/real_dem.py`):
-  CSR local Markov drift stencils ($\text{nnz}(M) \le 9N$) and sparse accessibility/visibility tables supporting 2D drifting target search, 2.5D uneven-terrain DEM 3D ray-cast LoS occlusion, Mapzen Skadi elevation patches on a nominal 30 m grid (`dyna_search/data/`), and optional per-step heading turn bounds (`max_turn_deg`).
-- **Exact Forward–Backward Adjoint Engine** (`dyna_search/env/adjoint.py`):
-  - **Theorem 1**: Exact global horizon-$T$ single-step sensitivity $\Delta\text{COS}$ in $O(|V_k|)$.
-  - **Corollary 1**: Horizon-$T$ optimal Adjoint-Weighted Water-Filling for discrete ($e \in \mathbb{Z}_{\ge 0}$) and continuous ($e \ge 0$) scan effort allocation.
-- **Solvers & Baselines** (`dyna_search/solvers/`):
-  - `absrr.py` & `_numba_kernels.py`: Stage-1 fast Numba Adjoint Horizon-DP (`dp_single_agent_pass`, `construct_dp_warmstart_plan`, precomputed visibility decay & active-frontier turn-constrained `solve_turn_dp_active_njit`), exact adjoint-cache-synchronized `perturb_and_repair`, FBA-BSRR strictly monotone local repair, time-stratified pheromones, linear-time line-graph remaining-horizon feasibility (`d_max`), DFS infeasible-candidate rollback, backward turn-reachable bridge planner (`_bounded_turn_reachable`), and Numba-compiled `max_turn_deg` feasibility checks; plus `solve_random_perturb_repair` & `solve_heuristic_perturb_repair`.
-  - `feasibility.py`: Independent solver-agnostic trajectory & effort feasibility checker (`check_trajectory_feasibility`, `check_plan_feasibility`).
-  - `dyna_solver.py`: Closed-loop neural-guided `solve_dyna_search` (with alternating biased-DP & coupled joint neural+pheromone escape under `dp_escape_every` and `wall_budget_s` anytime support) and recalibrated `solve_ngasp` (`NGASP (TEVC'26)`).
-  - `baselines.py`: `PDG`, `CMV (ESWA'26)`, `Greedy-Vis`, `ACS`, `DACS`, `Classical FAB-Pointwise` (`solve_fab_pointwise`), and `Classical FAB-DP` (`solve_fab_dp`) — all supporting `max_turn_deg` and `wall_budget_s` anytime budgeting.
-  - `exact_milp.py`: Tight McCormick HiGHS MILP solver for Table I exact optimality gaps.
-- **Sparse Spatiotemporal GNN & Semi-MDP PPO** (`dyna_search/models/`, `dyna_search/training/ppo.py`):
-  16-dim node / 8-dim edge features (`DynamicSearchGNN`), KL-anchored per-decision clipped PPO (`PPOConfig`, `kl_base_coef`, `entropy_coef`), and `StaticNGASPNet` REINFORCE trainer.
+## Problem formulation
 
-## Directory Layout
+A target moves on a grid according to a sparse Markov transition model. At each step, every UAV chooses a reachable cell and allocates a limited sensing budget across visible ground cells. A flight plan can also impose a maximum heading change and a required destination.
 
-```text
-dyna_search/
-├── dyna_search/                 # Core Python package
-│   ├── data/                    # Mapzen Skadi (nominal 30 m) 40x40 patches (.npz & manifest JSON)
-│   ├── env/                     # SparseSearchInstance, generators, real_dem, exact adjoints
-│   ├── models/                  # Spatiotemporal features & SparseEdgeGatedGNN
-│   ├── solvers/                 # A-BSRR, Numba DP/FBA kernels, DyNA/NGASP, FAB baselines, HiGHS MILP
-│   └── training/                # Stabilized Semi-MDP Clipped PPO & NGASP REINFORCE
-├── scripts/
-│   ├── build_real_dem_patches.py# Resample Skadi HGT tiles to nominal 30 m grids
-│   ├── run_v4_journal.py        # Canonical multi-GPU MILP, Suite 1-5B & 8-variant ablation runner
-│   ├── run_p1_experiments.py    # P1 critical suites (Equal Wall-Clock, Classical FAB, Random-Perturb, 4-Seed, Unseen OOD)
-│   ├── run_real_dem_experiments.py # Real-DEM (Real-A/B/C) zero-shot eval, flat-terrain comparisons & visuals
-│   └── render_trajectory_gifs.py# Smooth Catmull-Rom 64x64 / 100x100 3-way GIF/PNG renderer
-├── tests/                       # Unit tests (adjoint theorems, MILP, Numba DP/FBA parity, PPO, ablations, feasibility, strict wall-clock, Real-DEM)
-└── runs/
-    ├── final_journal/           # Main experiments and ablations
-    │   ├── dyna_best.pt         # Seed-0 best DP-warmstarted GNN checkpoint
-    │   ├── ngasp.pt             # Recalibrated StaticNGASPNet baseline
-    │   ├── ppo_logs.json        # Stabilized PPO trajectory log
-    │   ├── worker_{0..3}.json   # Raw 4-GPU per-worker suite metrics
-    │   ├── journal_summary.json # Merged raw per-instance scores, gaps & statistics
-    │   ├── journal_tables.md    # Final Friedman + Holm-Wilcoxon markdown tables
-    │   └── visuals_smooth/      # Final-frame PNGs for illustration
-    ├── p1_journal/              # Complete P1 multi-seed, equal wall-clock, FAB & OOD results
-    │   ├── seeds/seed_{0..3}/   # 4 independent PPO + NGASP checkpoints & logs (seeds 101, 202, 303, 404)
-    │   ├── p1_worker_{0..3}.json# Raw P1 per-worker metrics, strict anytime logs & per-instance records
-    │   ├── wallclock_per_instance.csv # Full per-instance strict-budget & anytime CSV (1,012 runs)
-    │   ├── p1_summary.json      # Merged P1 training & evaluation statistics
-    │   └── p1_tables.md         # Complete P1 markdown comparison tables & anytime curves
-    └── real_dem/                # Mapzen DEM experiments (Real-A Canyon, Real-B Hills, Real-C Alpine)
-        ├── real_dem_worker_Real-{A,B,C}.json # Per-group evaluation & counterfactual records
-        ├── real_dem_per_instance.csv # Full per-instance CSV (1,350 runs)
-        ├── real_dem_summary.json# Merged Real-DEM metrics, terrain comparisons & coordination statistics
-        ├── real_dem_tables.md   # Complete Real-DEM markdown comparison & counterfactual tables
-        └── visuals/             # Final-frame Real-DEM PNGs for illustration
-```
+An observation with a high immediate detection probability can add little to the mission if another UAV is likely to detect the same target later. DyNA-LNS accounts for both overlapping observations and future opportunities. For a horizon of $T$ steps, the objective is
 
-## Real-DEM data and interpretation
+$$
+J = \sum_{t=0}^{T-1} \gamma^t \sum_r b_t(r)\,[1-S_t(r)].
+$$
 
-The [manifest](dyna_search/data/real_dem_manifest.json) records the AWS URLs, SHA-256 digests of the compressed tiles, crop windows and coordinates. The tiles are [Mapzen Terrain Tiles, Skadi HGT](https://github.com/tilezen/joerd/blob/master/docs/use-service.md#skadi) from `elevation-tiles-prod/skadi`. Mapzen combines [multiple elevation sources](https://github.com/tilezen/joerd/blob/master/docs/data-sources.md). The specific upstream product for each crop is unverified. Mapzen credits the U.S. Geological Survey for the 3DEP (formerly NED), GMTED2010 and SRTM inputs. See [Mapzen’s attribution guidance](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) when reusing the data or maps.
+Here $b_t(r)$ is the joint probability that the target is in cell $r$ and has escaped detection before step $t$. The factor $S_t(r)$ is the probability that all UAVs miss it at step $t$ given its location. With $\gamma=1$, $J$ is the probability of detection by the end of the mission. Smaller discount factors reward earlier detection.
 
-Grand Canyon (N36W113), Blue Ridge (N35W083) and the Colorado Rockies (N39W106) contribute five fixed crops each. Bilinear resampling uses the tile midpoint latitude to approximate 30 m grid spacing on a 40 × 40 grid. The legacy name `real_dem_srtm_patches.npz` is retained for compatibility. To rebuild separately from the source tiles, run `python -m scripts.build_real_dem_patches --out-dir ../dyna_dem_check` and compare the manifest hashes and decompressed arrays. Evaluation uses the bundled arrays offline.
+[Target dynamics](dyna_search/env/generators.py) · [Motion and sensing constraints](dyna_search/env/instance.py) · [Feasibility checks](dyna_search/solvers/feasibility.py)
 
-### What the comparison measures
+## Proposed method
 
-Target priors, drift, aircraft motion and sensing are simulated. DyNA with flat-terrain planning uses zero elevations for planning but retains the same prior, terrain-dependent motion model, starting positions and turn limits. Both plans are scored with the DEM. Terrain changes ray visibility, field of view, slant range and detection weights together. Isolating ray occlusion would require a separate experiment that switches off only ray blocking while keeping the DEM geometry.
+![DyNA-LNS search loop, an example of trajectory repair on a terrain map, and the forward and backward computations for a modified time window](paper_eswa/figures/fig1_framework_mechanism.png)
 
-The [paired results](runs/real_dem/real_dem_tables.md) report net changes in positive-weight link counts and the share of flat-planned effort unsupported on the DEM. The fixed-path diagnostic reallocates effort for three sweeps. It supplies neither an optimal allocation nor a causal estimate of the effect of changing paths. Flat-plan timings include rescoring and reallocation. Use the P1 wall-clock tables for time-limited comparisons.
+1. **Initialize a feasible plan.** A greedy construction is followed by a budgeted dynamic programming warm start. A directed edge representation retains the incoming heading for turn checks.
+2. **Choose a neighborhood.** The reference configuration samples uniformly from eligible operators and targets. It combines local window repair, single-agent dynamic programming and coupled two-agent updates.
+3. **Repair trajectories and sensing effort.** A backward adjoint measures the value of detecting the target now relative to later opportunities. For a fixed agent, time, position and remaining plan, marginal-gain allocation solves the discrete effort problem and water-filling solves its continuous counterpart.
+4. **Evaluate and retain improvements.** Synchronized forward beliefs and backward adjoints let the solver check each inner repair against the global objective. The reference experiments accept strict improvements and retain the best feasible plan found within the time budget.
 
-### How to report the results
+[Solver](dyna_search/solvers/dyna_lns.py) · [Neighborhood operators](dyna_search/solvers/lns_ops.py) · [Adjoint and effort allocation](dyna_search/env/adjoint.py)
 
-The archived evaluation has **15 terrain crops** from three tiles, 45 crop–scenario pairs and 90 runs per method (two solver seeds per pair). The 1,350 CSV rows cover 15 methods. The [summary](runs/real_dem/real_dem_summary.json) stores crop means in `terrain_analysis.crop_means`, averaging seeds first and scenarios second. DEM-based DyNA exceeded flat-planned DyNA on 14 of 15 crop means (74 of 90 paired runs). Unguided A-BSRR exceeded DEM-based DyNA on 14 of 15 crop means. These observations support the usefulness of modeling terrain in this comparison. They do not establish a general advantage for neural guidance.
+## Exact incremental evaluation
 
-Within each group, the detailed method tables use 15 seed-averaged crop–scenario pairs. Holm adjustment covers the 14 one-sided comparisons against DyNA in that group. Shared crops limit independence, so treat the Friedman and Wilcoxon results as exploratory. The three PNGs illustrate crop 0 and scenario 0 with solver seed 101, outside the evaluation runs.
+Consider a change confined to steps $[a,b]$ with $L=b-a+1$. The unchanged past fixes the entry belief $b_a$ and the accumulated reward $J_{<a}$. The unchanged future fixes the exit adjoint $q_b$. For the undiscounted objective, one forward sweep through the window gives
 
-## Reproduce the paper tables
+$$
+J(\widetilde S)=1-\left\langle \widetilde S_b \odot \widetilde b_b,\ q_b\right\rangle .
+$$
 
-Run from the repository root. The aggregation commands rebuild the [main tables](runs/final_journal/journal_tables.md), [P1 tables](runs/p1_journal/p1_tables.md), [Real-DEM tables](runs/real_dem/real_dem_tables.md), summary JSON files, and per-instance timing/evaluation CSVs ([timing CSV](runs/p1_journal/wallclock_per_instance.csv), [Real-DEM CSV](runs/real_dem/real_dem_per_instance.csv)) from the worker JSON files and five PPO logs. They require no training or GPU evaluation.
+The inner product is the probability of surviving the window **and** escaping every later observation. The discounted calculation also includes the cached prefix reward and the rewards earned inside the window.
+
+| Operation | Time | When it is needed |
+| --- | --- | --- |
+| Score a candidate window | $O(LNd_M)$ | $L-1$ sparse forward transitions, with no backward sweep |
+| Refresh interior adjoints | $O(LNd_M)$ | Before further local repair when later decisions have changed |
+| Synchronize the accepted plan | $O(TNd_M)$ | After accepting an incremental window update |
+
+$N$ is the cell count and $d_M$ is the mean number of nonzero transitions per cell. These bounds cover the named operations. A full neighborhood call also includes candidate construction, state copying, repair and feasibility checks.
+
+[Window evaluation](dyna_search/solvers/absrr.py) · [Sparse kernels](dyna_search/solvers/_numba_kernels.py) · [Equivalence tests](tests/test_neural_lns.py)
+
+## Experimental results
+
+The reference method is labeled **Frozen DyNA-LNS (UU)** in the results. UU denotes uniform operator and target selection. The suite comparisons use matched wall-clock limits.
+
+| Comparison | Result |
+| --- | --- |
+| Isolated window scoring vs. full recomputation | **5.64–11.77×** faster across four scales, with maximum absolute objective discrepancy below $3\times10^{-15}$ |
+| Complete local repair call (Op0) | **1.65–2.97×** faster with incremental evaluation |
+| Uniform DyNA-LNS vs. sparse FAB-DP | Higher mean detection probability on **10 of 12** suites |
+| Six synthetic suites vs. FAB-DP | Three Holm-significant wins and one significant loss on the $100\times100$ grid |
+| Small instances with discrete effort and no turn limit | Mean gaps to certified optima of **0.00%** for one UAV and **0.09%** for two UAVs on the two $5\times5$ suites |
+
+The six terrain suites reuse three regions at two time budgets. Each region contributes five crops. The primary paired analysis averages scenarios within each crop. With five pairs, the minimum exact two-sided Wilcoxon $p$-value is 0.0625. The terrain comparisons therefore support descriptive mean differences, with limited power for significance testing.
+
+[Full results](runs/paper_final/paper_tables.md) · [Per-instance records](runs/paper_final/unified_per_instance.csv) · [Component ablations](runs/paper_final/stage1_2/core_ablation_report.md) · [Timing measurements](runs/paper_final/stage1_2/inc_microbench.json) · [MILP bounds](runs/paper_final/stage3/milp_verified_bounds.json)
+
+## Installation and reproduction
+
+Run the commands from the repository root. The example and checks below were tested with Python 3.13, NumPy 2.1, SciPy 1.15, Numba 0.61 and PyTorch 2.9 (CPU). The shared environment imports PyTorch even when the selector is uniform. A GPU and model checkpoints are optional for this workflow.
 
 ```bash
-python -m pytest -q
-python -m scripts.run_v4_journal --stage aggregate --out-dir runs/final_journal
-python -m scripts.run_p1_experiments --stage aggregate --out-dir runs/p1_journal
-python -m scripts.run_real_dem_experiments --stage aggregate --out-dir runs/real_dem
+git clone https://github.com/KDTang001/dyna_search.git
+cd dyna_search
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install numpy scipy numba torch matplotlib pytest
 ```
 
-## Rerun experiments
+On Windows PowerShell, activate the environment with `.\.venv\Scripts\Activate.ps1` in place of the `source` command.
 
-Both main/P1 and Real-DEM evaluation scripts load `dyna_best.pt` and `ngasp.pt`. Keep the main checkpoints and all four P1 seed directories in their original locations. The main and Real-DEM zero-shot evaluations use the seed 0 checkpoints. Each worker writes a different subset of suites, so run workers 0 through 3 (and `Real-A`, `Real-B`, `Real-C`) before aggregating a fresh evaluation. The example below uses a separate output directory and one visible GPU.
+### Run a three-UAV example
+
+Run this snippet in Python from the repository root. It uses a fixed number of search iterations for a quick check. The explicit settings select the paper's uniform policy. The solver's default policy is adaptive.
+
+```python
+from dyna_search.env.generators import generate_ma_ospv_instance
+from dyna_search.solvers.dyna_lns import solve_dyna_lns
+from dyna_search.solvers.feasibility import check_plan_feasibility
+
+inst = generate_ma_ospv_instance(
+    grid_h=12, grid_w=12, horizon=18, num_agents=3,
+    heterogeneous=True, effort_budget=3, max_turn_deg=60.0,
+    discount=1.0, seed=1033,
+)
+plan, history, info = solve_dyna_lns(
+    inst, mode="factorized_alns",
+    op_sel="uniform", tgt_sel="uniform", temp_sel="uniform",
+    op3_mode="disable", tol_max=0.0, dp_warmstart_frac=0.15,
+    max_macro_steps=18, seed=42,
+)
+assert check_plan_feasibility(inst, plan).feasible
+print(f"Cumulative detection probability: {plan.cos:.6f}")
+```
+
+### Verify the scoring and repair routines
 
 ```bash
-set -e
-export CUDA_VISIBLE_DEVICES=0
-out=$(mktemp -d)
-echo "Evaluation directory: $out"
-mkdir "$out/main" "$out/p1" "$out/real_dem"
-cp runs/final_journal/{dyna_best.pt,ngasp.pt,ppo_logs.json} "$out/main/"
-cp -R runs/p1_journal/seeds "$out/p1/"
-for worker in 0 1 2 3; do
-    python -u -m scripts.run_v4_journal --stage eval-worker --worker-id "$worker" --gpu 0 --out-dir "$out/main"
-    python -u -m scripts.run_p1_experiments --stage eval-worker --worker-id "$worker" --gpu 0 --out-dir "$out/p1"
-done
-for group in Real-A Real-B Real-C; do
-    python -u -m scripts.run_real_dem_experiments --stage eval-worker --group "$group" --gpu 0 --ckpt-dir runs/final_journal --out-dir "$out/real_dem"
-done
-python -m scripts.run_v4_journal --stage aggregate --out-dir "$out/main"
-python -m scripts.run_p1_experiments --stage aggregate --out-dir "$out/p1"
-python -m scripts.run_real_dem_experiments --stage aggregate --out-dir "$out/real_dem"
+python -m pytest -q tests/test_neural_lns.py::test_incremental_window_cos_exact_parity
+python -m pytest -q tests/test_neural_lns.py::test_incremental_vs_full_eval_exact_equivalence
+python -m pytest -q tests/test_solvers.py::test_fba_bsrr_exact_cos_and_monotonicity
 ```
 
-To train a fresh set of P1 models, run the following in a separate directory. The seed indices correspond to training seeds 101, 202, 303 and 404.
+The checks cover discounted and undiscounted objectives, single-step and full-horizon windows, rollback, successive accepted updates and agreement with full recomputation.
+
+### Rebuild results from the recorded runs
 
 ```bash
-training=$(mktemp -d)
-echo "Training directory: $training"
-for seed in 0 1 2 3; do
-    CUDA_VISIBLE_DEVICES=0 python -u -m scripts.run_p1_experiments --stage train-seed --seed-idx "$seed" --gpu 0 --episodes 192 --ngasp-episodes 280 --out-dir "$training"
-done
+python -m scripts.build_journal_paper_assets --out_dir runs/reproduced
 ```
 
-The tracked snapshot omits stdout logs, last-epoch `dyna_final.pt` files and presentation GIFs. Older synthetic and P1 outputs remain available at commit `afe5d2e`. To regenerate the synthetic animations, run `python -m scripts.render_trajectory_gifs`; to regenerate the Real-DEM animations and final frames, run `python -m scripts.run_real_dem_experiments --stage visuals --out-dir runs/real_dem --ckpt-dir runs/final_journal`. Each command also rewrites its corresponding PNGs. The 100×100 synthetic animation illustrates six agents, while Suite 3B evaluates eight.
+This reads [ablation and timing records](runs/paper_final/stage1_2), [evaluation records](runs/paper_final/stage3) and the [archived summary used for the MILP comparison](runs/final_journal/journal_summary.json). It writes Markdown, JSON, CSV and figures to `runs/reproduced/`. The bundled inputs support offline aggregation without retraining.
+
+### Run fresh measurements
+
+```bash
+python -m scripts.run_journal_stage1_2 --stage inc_microbench --out_dir runs/reproduced/stage1_2
+python -m scripts.run_journal_stage3_final --stage nonneural --method_idx 8 --reps 3 --out_dir runs/reproduced/stage3
+```
+
+The second command runs the uniform solver on the full suite matrix. Use `--method_idx 3` for FAB-DP or add `--smoke` for a smaller check. Keep fresh runs separate from the archived inputs. Compilation warm-up, hardware and system load affect timing and how many search iterations fit in a fixed budget.
+
+The [paper/eswa branch](https://github.com/KDTang001/dyna_search/tree/paper/eswa) tracks manuscript work. The [earlier DyNA-Search documentation](https://github.com/KDTang001/dyna_search/blob/a4cca6095daa6553369929c74cda50b4b9cd9163/README.md) covers the neural ACO experiments and their reproduction commands.
+
+## Optional learning-based controllers
+
+The outer selector can use a learned policy while keeping the same analytical repair operators. The experiments compare an MLP, a graph encoder computed once at initialization and a graph encoder refreshed during search. These policies use semi-Markov PPO. Under matched time budgets, neither the adaptive selector nor the tested learned selectors showed a statistically significant gain over uniform selection in the primary comparisons.
+
+[Controller models](dyna_search/models/lns_controller.py) · [PPO training](dyna_search/training/lns_ppo.py) · [Training script](scripts/run_lns_hybrid_train.py) · [Checkpoints and logs](runs/lns_branch/hybrid_specialist/checkpoints)
+
+## Data sources and acknowledgements
+
+The terrain experiments use [Mapzen Terrain Tiles, Skadi HGT](https://github.com/tilezen/joerd/blob/master/docs/use-service.md#skadi) from AWS Open Data. The [manifest](dyna_search/data/real_dem_manifest.json) records source URLs, checksums, crop coordinates and resampling details. Five crops each from the Grand Canyon, Blue Ridge and Colorado Rockies are sampled on $40\times40$ grids with nominal 30 m spacing.
+
+Mapzen combines [multiple elevation sources](https://github.com/tilezen/joerd/blob/master/docs/data-sources.md), including USGS products. The [bundled archive](dyna_search/data/real_dem_srtm_patches.npz) retains a legacy filename. The upstream elevation product for each crop has not been verified. Please follow [Mapzen's attribution guidance](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) when reusing these data or maps.
+
+The elevation data are real. Target motion, UAV trajectories and sensing are simulated. Both terrain-aware and flat-terrain plans are evaluated on the DEM. Their difference reflects the combined effects of elevation, field of view, slant range and line of sight. The hatched area in the framework figure marks cells visible only under the flat model.
+
+To rebuild the terrain patches from source tiles in a separate directory, run `python -m scripts.build_real_dem_patches --out-dir ../dyna_dem_check`. This optional step requires network access.
