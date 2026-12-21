@@ -1,169 +1,77 @@
-\section{Problem Formulation and Exact Sparse Adjoint Theory}
+\section{Problem formulation}
 \label{sec:formulation}
 
-\subsection{Sparse Multi-Agent Moving-Target Search Over Occluded 2.5D Terrain}
-Consider a discrete operational domain of $N = H \cdot W$ square cells of side length $\ell > 0$ indexed by $r \in \{1,\dots,N\}$, with obstacle mask $\mathcal{O} \subseteq \{1,\dots,N\}$ and discrete time horizon $t \in \{0,\dots,T-1\}$. An initial target prior (probability of containment, POC) $b_0 \in \R_{\ge 0}^N$ satisfies $\one^\top b_0 = 1$ with $b_0(r)=0$ for $r \in \mathcal{O}$. Target motion follows a sparse column-stochastic Markov drift--diffusion operator $M \in \R_{\ge 0}^{N \times N}$ satisfying $M^\top \one = \one$ and $\NNZ(M) \le 9N$ (average degree $d_M = \NNZ(M)/N \le 9$), constructed from a local drift field and staying probability $p_{\mathrm{stay}}$.
-
-A heterogeneous fleet of $K \ge 1$ UAVs operates over the grid. Each agent $k \in \{0,\dots,K-1\}$ is characterized by an initial cell $s_k^0$, optional terminal depot $d_k$, accessibility radius $\alpha_k$, visibility radius $\nu_k \ge \alpha_k$, sensor detectability multiplier $\gamma_k > 0$, altitude above ground level (AGL), FoV half-angle, and per-step scan-effort budget $Q_k > 0$. Precomputed sparse tables store accessible out-neighbors $A_k(s)$ (directed edge set $E_{A,k}$) and visible ground cells $V_k(s)$ with positive detection weights $W_k(s,r) > 0$. For uneven 2.5D terrain defined by a DEM heightfield $z_T(r)$, each candidate link $(s,r)$ sets $z_{\mathrm{uav}} = z_T(s) + h_{\mathrm{AGL},k}$ and $z_{\mathrm{tgt}} = z_T(r)$, applying (i) a target-above-UAV cutoff ($\Delta z = z_{\mathrm{uav}} - z_{\mathrm{tgt}} \le 0$), (ii) a conical FoV limit ($h_{\mathrm{dist}} > \Delta z \tan \theta_{\mathrm{fov}}$), (iii) 3D ray-cast line-of-sight (LoS) checking against intervening elevations, and (iv) slant-range and grazing-angle ($\Delta z / \text{slant}$) attenuation. Consequently, zeroing elevation everywhere defines a flat-terrain comparison that measures the \emph{combined effect of elevation-dependent visibility and sensor response}, rather than pure ray-cast occlusion alone.
-
-An admissible plan $(\mathbf{p}, \mathbf{e})$ chooses trajectories $p_{k,t} \in A_k(p_{k,t-1})$ (with $p_{k,0}=s_k^0$, $p_{k,T-1}=d_k$ if specified, and optional heading-turn limit $\theta_{\max}$ requiring $\angle(p_{k,t}-p_{k,t-1},\, p_{k,t+1}-p_{k,t}) \le \theta_{\max}$ without stalling) and effort vectors $e_{k,t} \in \mathcal{E}_k(p_{k,t})$, where
+\subsection{Target motion and search environment}
+Consider a discrete operational grid of $N = H \cdot W$ square cells of side length $\ell > 0$, indexed by $r \in \mathcal{R} := \{1,\dots,N\}$, with impassable obstacle mask $\mathcal{O} \subseteq \mathcal{R}$ and finite horizon $t \in \{0,\dots,T-1\}$. Let $X_t \in \mathcal{R}$ denote the target cell at step $t$. The initial target containment prior $b_0 \in \R_{\ge 0}^N$ specifies $b_0(r) = \Pr(X_0 = r)$ with $\one^\top b_0 = 1$ and $b_0(r) = 0$ for all $r \in \mathcal{O}$. Target dynamics are governed by a sparse, column-stochastic Markov transition matrix $M \in \R_{\ge 0}^{N \times N}$ with entries $M_{r'r} = \Pr(X_{t+1} = r' \mid X_t = r)$ satisfying $\sum_{r'=1}^N M_{r'r} = 1$ ($M^\top \one = \one$). Following and extending \citet{Gao2026NGASP} (Section~III-C, Eqs.~(7)--(9)) to a spatially varying drift field $F(r) \in \R^2$, let $\mathcal{N}(r)$ denote the feasible 8-connected neighbors of $r$ after excluding out-of-bounds indices and obstacle cells in $\mathcal{O}$, and define the directional weight $\omega(r,r') := \exp(\beta_{\mathrm{drift}}\,u_{r\to r'}^\top F(r))$, where $u_{r\to r'}$ is the unit vector from cell center $r$ to $r'$ and $\beta_{\mathrm{drift}} > 0$ controls directional sensitivity (with $\omega(r,r') = 1$ when $F(r) = \mathbf{0}$). For any $r \in \mathcal{R} \setminus \mathcal{O}$ with $\mathcal{N}(r) \neq \emptyset$,
 \begin{equation}
-\mathcal{E}_k(p) = \left\{ e \in \mathcal{D}^{|V_k(p)|}_{\ge 0} : \sum_{r \in V_k(p)} e(r) \le Q_k \right\},
+M_{r'r} =
+\begin{cases}
+p_{\mathrm{stay}}, & r' = r, \\
+(1 - p_{\mathrm{stay}})\,\dfrac{\omega(r,r')}{\sum_{j \in \mathcal{N}(r)} \omega(r,j)}, & r' \in \mathcal{N}(r), \\
+0, & \text{otherwise},
+\end{cases}
+\label{eq:markov_trans}
 \end{equation}
-with $\mathcal{D}=\Z$ for discrete integer effort slots or $\mathcal{D}=\R$ for continuous effort. Under conditionally independent exponential detection, the cell survival (non-detection) factor at step $t$ is
+where $p_{\mathrm{stay}} \in [0,1]$ is the staying probability. For obstacle cells $r \in \mathcal{O}$ and isolated valid cells with $\mathcal{N}(r) = \emptyset$, assigning a unit self-loop $M_{rr} = 1$ ($M_{r'r} = 0$ for $r' \neq r$) preserves column stochasticity while keeping obstacle occupancy zero from $b_0(r) = 0$. Under this 8-connected stencil, $M$ stores at most $\NNZ(M) \le 9N$ nonzero entries (average degree $d_M := \NNZ(M)/N \le 9$), yielding $O(N d_M) = O(N)$ sparse memory complexity and $O(N d_M) = O(N)$ single-step time complexity for matrix--vector propagation with $M$ and $M^\top$.
+
+\subsection{Agent motion and sensing model}
+\label{sec:agent_sensing}
+A heterogeneous fleet of $K \ge 1$ UAVs indexed by $k \in \mathcal{K} := \{0,\dots,K-1\}$ searches over $\mathcal{R} \setminus \mathcal{O}$ across the common planning horizon $t \in \{0,\dots,T-1\}$. Each platform $k$ is parameterized by an initial cell $s_k^0 \in \mathcal{R} \setminus \mathcal{O}$, optional terminal depot $d_k \in \mathcal{R} \setminus \mathcal{O}$, horizontal step radius $\alpha_k > 0$, visibility radius $\nu_k \ge \alpha_k$, detectability gain $\kappa_k > 0$, above-ground cruising altitude $h_{\mathrm{AGL},k} \ge 0$, field-of-view half-angle $\psi_{\mathrm{fov},k} \in (0,\pi/2]$, and per-step sensing budget $Q_k > 0$. Letting $d_{\mathrm{hor}}(s,r)$ denote the horizontal Euclidean center-to-center distance between cells $s$ and $r$, the accessible neighbor set from any $s \in \mathcal{R} \setminus \mathcal{O}$ is $A_k(s) := \{s' \in \mathcal{R} \setminus \mathcal{O} : d_{\mathrm{hor}}(s,s') \le \alpha_k\}$, which always includes $s$ itself and induces the directed move-edge set $E_{A,k} := \{(s,s') : s' \in A_k(s)\}$. Agents sharing identical sensing and motion parameters form a platform type that shares a single precomputed set of sparse lookup tables.
+
+To model uneven 2.5D terrain with digital elevation field $z_T : \mathcal{R} \to \R$, a platform $k$ at cell $s$ maintains altitude $z_{\mathrm{uav},k}(s) := z_T(s) + h_{\mathrm{AGL},k}$ and observes candidate cell $r \in \mathcal{R} \setminus \mathcal{O}$ at elevation difference $\Delta z_k(s,r) := z_{\mathrm{uav},k}(s) - z_T(r)$ and slant range $\rho_k(s,r) := \sqrt{d_{\mathrm{hor}}(s,r)^2 + \Delta z_k(s,r)^2}$. Let $\mathrm{LoS}_{3\mathrm{D},k}(s,r) = 1$ indicate that the 3D segment between $(s, z_{\mathrm{uav},k}(s))$ and $(r, z_T(r))$ clears both intervening terrain elevations $z_T$ and obstacles $\mathcal{O}$ (and $\mathrm{LoS}_{2\mathrm{D}}(s,r) \in \{0,1\}$ denote planar obstacle clearance when 2D ray filtering is enabled, or identically $1$ otherwise). The geometrically visible candidate set $V_k^{\mathrm{geo}}(s)$ is defined as
 \begin{equation}
-S_t(r) = \exp\!\left(-\sum_{k=0}^{K-1} W_k(p_{k,t},r)\, e_{k,t}(r)\right) \in (0,1],
-\qquad
-S_{-k,t}(r) = \exp\!\left(-\sum_{j \ne k} W_j(p_{j,t},r)\, e_{j,t}(r)\right).
+V_k^{\mathrm{geo}}(s) =
+\begin{cases}
+\big\{r \in \mathcal{R}\setminus\mathcal{O} : d_{\mathrm{hor}}(s,r) \le \nu_k,\ \Delta z_k(s,r) > 0, & \\[-2pt]
+\qquad \Delta z_k(s,r)/\rho_k(s,r) \ge \cos\psi_{\mathrm{fov},k},\ \mathrm{LoS}_{3\mathrm{D},k}(s,r)=1\big\}, & \text{2.5D terrain}, \\[6pt]
+\big\{r \in \mathcal{R}\setminus\mathcal{O} : d_{\mathrm{hor}}(s,r) \le \nu_k,\ \mathrm{LoS}_{2\mathrm{D}}(s,r)=1\big\}, & \text{planar 2D}.
+\end{cases}
+\label{eq:vis_geo}
+\end{equation}
+Extending the planar linear-decay weight of \citet{Gao2026NGASP} (Section~III-B, Eq.~(4)) to heterogeneous platform gains $\kappa_k$ and simulated downward-looking sensing over uneven terrain via slant-range decay from $\rho_{\max,k} := \sqrt{\nu_k^2 + h_{\mathrm{AGL},k}^2}$ and off-nadir cosine attenuation $\Delta z_k(s,r)/\rho_k(s,r)$ relative to the downward vertical---reflecting reduced sensing effectiveness over longer 3D ranges and wider off-nadir viewing angles---the detection weight $W_k(s,r)$ is defined by
+\begin{equation}
+W_k(s,r) =
+\begin{cases}
+\kappa_k\,\dfrac{\max\!\big(0,\,\rho_{\max,k} - \rho_k(s,r)\big)}{\ell^2}\,\dfrac{\Delta z_k(s,r)}{\rho_k(s,r)}, & r \in V_k^{\mathrm{geo}}(s)\ \text{(2.5D terrain)}, \\[6pt]
+\kappa_k\,\dfrac{\max\!\big(0,\,\nu_k - d_{\mathrm{hor}}(s,r)\big)}{\ell^2}, & r \in V_k^{\mathrm{geo}}(s)\ \text{(planar 2D)}, \\[4pt]
+0, & \text{otherwise}.
+\end{cases}
+\label{eq:sensor_weight}
+\end{equation}
+We distinguish the theoretical positive-weight detection set $V_k^{\mathrm{pos}}(s) := \{r \in V_k^{\mathrm{geo}}(s) : W_k(s,r) > 0\}$ from the numerically stored table $V_k(s)$ filtered by implementation tolerances (specifically a weight cutoff and a small slant-range guard on $\rho_{\max,k}$, detailed alongside boundary effects in Section~\ref{sec:setup}), ensuring strictly positive weights on all stored links in $V_k(s)$. Precomputing padded sparse tables per agent type requires $O(N(d_{A,k}^{\max} + d_{V,k}^{\max}))$ memory, where $d_{A,k}^{\max} := \max_s |A_k(s)|$ and $d_{V,k}^{\max} := \max_s |V_k(s)|$, which scales as $O(N)$ when normalized radii $\alpha_k/\ell$ and $\nu_k/\ell$ are fixed. Setting $z_T \equiv 0$ in the 2.5D branch removes elevation relief while fixing $\Delta z_k(s,r) \equiv h_{\mathrm{AGL},k}$ across conical visibility, slant range, and off-nadir cosine terms; flat-terrain comparisons therefore measure the combined effect of elevation-dependent visibility and sensor response rather than ray occlusion alone.
+
+Let $c(r) \in \R^2$ denote the horizontal center coordinates of cell $r \in \mathcal{R}$. A search plan $(\mathbf{p}, \mathbf{e})$ specifies agent trajectories $\mathbf{p} = \{p_{k,t}\}_{k\in\mathcal{K},\,t=0,\dots,T-1}$ and sensing effort vectors $\mathbf{e} = \{e_{k,t}\}_{k\in\mathcal{K},\,t=0,\dots,T-1}$. Each trajectory must satisfy initial condition $p_{k,0} = s_k^0$, step accessibility $p_{k,t} \in A_k(p_{k,t-1})$ for all $t \in \{1,\dots,T-1\}$, and terminal condition $p_{k,T-1} = d_k$ whenever depot $d_k$ is prescribed. When a maximum heading-turn limit $\theta_{\max} \in (0,\pi]$ is enforced, stationary hovering is prohibited ($d_{\mathrm{hor}}(p_{k,t-1}, p_{k,t}) \ge d_{\min} := \ell/2$ for all $t \in \{1,\dots,T-1\}$) and consecutive displacement vectors $v_{k,t} := c(p_{k,t}) - c(p_{k,t-1})$ must obey the turn-angle bound
+\begin{equation}
+\angle(v_{k,t},\, v_{k,t+1}) = \arccos\!\left(\frac{v_{k,t}^\top v_{k,t+1}}{\|v_{k,t}\|_2\,\|v_{k,t+1}\|_2}\right) \le \theta_{\max}, \qquad t \in \{1,\dots,T-2\}.
+\label{eq:turn_limit}
+\end{equation}
+At each cell $p_{k,t}$, effort $e_{k,t}$ is supported on $V_k(p_{k,t})$ (setting $e_{k,t}(r) = 0$ for $r \notin V_k(p_{k,t})$) and belongs to the feasible effort set
+\begin{equation}
+\mathcal{E}_k(p) := \left\{ e \in \mathcal{D}^{N} : e(r) = 0\ \forall r \notin V_k(p),\ \sum_{r \in V_k(p)} e(r) \le Q_k \right\},
+\label{eq:effort_set}
+\end{equation}
+where $\mathcal{D} = \Z_{\ge 0}$ with integer $Q_k \in \Z_{>0}$ for discrete scan allocation, or $\mathcal{D} = \R_{\ge 0}$ with $Q_k > 0$ for continuous effort allocation.
+
+\subsection{Cooperative search objective}
+Under the standard exponential sensor model and conditional independence of detection events across platforms and time steps given target trajectory $(X_0,\dots,X_{T-1})$, agent $k$ fails to detect a target located at $r$ at step $t$ with probability $\exp(-W_k(p_{k,t},r)\,e_{k,t}(r))$. Multiplying across agents yields the joint survival (non-detection) factor $S_t \in (0,1]^N$ and the leave-agent-$k$-out survival factor $S_{-k,t} \in (0,1]^N$:
+\begin{equation}
+S_t(r) = \exp\!\left(-\sum_{k=0}^{K-1} W_k(p_{k,t},r)\,e_{k,t}(r)\right), \qquad
+S_{-k,t}(r) = \exp\!\left(-\sum_{j \in \mathcal{K} \setminus \{k\}} W_j(p_{j,t},r)\,e_{j,t}(r)\right),
 \label{eq:survival}
 \end{equation}
-Setting $W_k(p,r)=0$ and $e_{k,t}(r)=0$ for $r \notin V_k(p)$, the unnormalized pre-search belief $b_t$ and post-search belief $b_t^+$ evolve via sparse matrix--vector products:
+where finiteness of $K$, $W_k$, and $Q_k$ ensures $S_t(r) > 0$ everywhere. Let $b_t \in \R_{\ge 0}^N$ and $b_t^+ \in \R_{\ge 0}^N$ denote the unnormalized pre-search and post-search joint event probabilities, defined by $b_t(r) := \Pr(X_t = r,\ \text{undetected prior to } t)$ and $b_t^+(r) := \Pr(X_t = r,\ \text{undetected through } t)$. By the conditional-probability multiplication rule and the Markov transition law $M$, these unnormalized distributions satisfy
 \begin{equation}
-b_t^+ = S_t \had b_t, \qquad b_{t+1} = M b_t^+, \qquad t = 0,\dots,T-1.
+b_t^+ = S_t \had b_t \quad (0 \le t \le T-1), \qquad b_{t+1} = M b_t^+ \quad (0 \le t \le T-2),
 \label{eq:forward}
 \end{equation}
-For discount factor $\gamma \in (0,1]$ and step weights $c_t = \gamma^t$, the global Cumulative Probability of Success ($\COS$) objective is
+where $\had$ denotes the Hadamard (element-wise) product. Given a temporal discount factor $\gamma \in (0,1]$ and step weights $c_t := \gamma^t$, the single-step first-detection probability at cell $r$ is $(1 - S_t(r))\,b_t(r)$, and summing these probabilities weighted by $c_t$ defines the discounted detection objective
 \begin{equation}
-J(S) = \sum_{t=0}^{T-1} c_t\,\one^\top\!\big((1 - S_t) \had b_t\big).
+J(S) := \sum_{t=0}^{T-1} c_t\,\one^\top\!\big((\one - S_t) \had b_t\big).
 \label{eq:cos}
 \end{equation}
-When $\gamma = 1$ ($c_t \equiv 1$), column-stochasticity ($\one^\top b_{t+1} = \one^\top b_t^+$) telescopes \eqref{eq:cos} to $J(S) = 1 - \one^\top b_{T-1}^+$.
-
-\subsection{Sparse Backward Adjoint Escape Probability}
-Extending Washburn's backward value recursion \citep{Washburn1983FAB} to sparse discounted and undiscounted formulations, define auxiliary tail-value vectors $g_t \in \R^N$ and backward adjoints $q_t \in \R^N$ by
+For the undiscounted case $\gamma = 1$ ($c_t \equiv 1$), column stochasticity $\one^\top b_{t+1} = \one^\top M b_t^+ = \one^\top b_t^+$ ($0 \le t \le T-2$) and $\one^\top b_0 = 1$ telescope \eqref{eq:cos} to $J(S) = 1 - \one^\top b_{T-1}^+$, which equals the cumulative probability of success ($\COS$) over the horizon; for $\gamma < 1$, $J(S)$ instead measures a time-discounted sum of first-detection probabilities. Let $\mathcal{F}$ denote the set of admissible search plans $(\mathbf{p}, \mathbf{e})$ satisfying the initial, accessibility, optional depot, and (when enforced) no-hovering and heading-turn constraints~\eqref{eq:turn_limit}, together with $e_{k,t} \in \mathcal{E}_k(p_{k,t})$ in~\eqref{eq:effort_set} for all $k \in \mathcal{K}$ and $t \in \{0,\dots,T-1\}$. The planning problem seeks an admissible policy solving
 \begin{equation}
-g_{T-1} = \mathbf{0}, \qquad g_{t-1} = M^\top\!\big(c_t(\one - S_t) + S_t \had g_t\big), \qquad q_t := c_t \one - g_t.
-\label{eq:backward}
+\max_{(\mathbf{p},\,\mathbf{e}) \in \mathcal{F}} J\!\big(S(\mathbf{p},\mathbf{e})\big),
+\label{eq:opt_problem}
 \end{equation}
-When $\gamma = 1$, substituting $g_t = \one - q_t$ and using $M^\top \one = \one$ simplifies \eqref{eq:backward} to $q_{T-1} = \one$ and $q_{t-1} = M^\top(S_t \had q_t)$. Computing both \eqref{eq:forward} and \eqref{eq:backward} costs $O(T N d_M)$ time and $O(TN)$ memory, avoiding $O(N^2)$ dense matrices.
-
-\begin{lemma}[Strict Positivity of Backward Adjoint]
-\label{lem:q_pos}
-For any survival sequence $S_t \in (0,1]^N$ and discount $\gamma \in (0,1]$, $q_t(r) > 0$ holds for all $t \in \{0,\dots,T-1\}$ and $r \in \{1,\dots,N\}$.
-\end{lemma}
-\begin{proof}
-We first prove $0 \le g_t(r) \le c_t$ by backward induction. For $t=T-1$, $g_{T-1}(r)=0 \le c_{T-1}$. Assuming $0 \le g_t(r) \le c_t$, each entry of $u_t = c_t(\one - S_t) + S_t \had g_t$ is a convex combination of $c_t$ and $g_t(r)$ because $S_t(r) \in (0,1]$, hence $0 \le u_t(r) \le c_t$. Since $M^\top$ is row-stochastic ($M^\top \ge 0$, $M^\top \one = \one$), $0 \le g_{t-1}(r) = (M^\top u_t)(r) \le c_t = \gamma c_{t-1} \le c_{t-1}$. If $\gamma < 1$, then $q_{t-1}(r) = c_{t-1} - g_{t-1}(r) \ge (1-\gamma)c_{t-1} > 0$. If $\gamma = 1$, $q_{T-1}=\one > 0$ and induction via $q_{t-1}=M^\top(S_t \had q_t)$ preserves strict positivity because $S_t(r)>0$ everywhere and every row of $M^\top$ sums to $1$.
-\end{proof}
-
-\subsection{Exact Sensitivity, Effort Allocation, and Incremental Window Theorems}
-
-\begin{theorem}[Exact Single-Step Global Horizon-$T$ Sensitivity]
-\label{thm:step_sens}
-Fix all agents' decisions except $(p_{k,t}, e_{k,t})$ of agent $k$ at step $t$. Given exact $b_t$, $q_t$, and $S_{-k,t}$ for the incumbent plan, replacing $(p_{\mathrm{old}}, e_{\mathrm{old}})$ by any feasible $(p_{\mathrm{new}}, e_{\mathrm{new}})$ changes the exact global horizon-$T$ objective \eqref{eq:cos} by
-\begin{equation}
-\Delta J = G_{k,t}(p_{\mathrm{new}}, e_{\mathrm{new}}) - G_{k,t}(p_{\mathrm{old}}, e_{\mathrm{old}}),
-\qquad
-G_{k,t}(p,e) := \sum_{r \in V_k(p)} \phi_{-k,t}(r)\!\left(1 - e^{-W_k(p,r)\,e(r)}\right),
-\label{eq:thm1}
-\end{equation}
-where $\phi_{-k,t}(r) := b_t(r)\,q_t(r)\,S_{-k,t}(r) \ge 0$. Evaluating $\Delta J$ requires $O(|V_k(p_{\mathrm{old}})| + |V_k(p_{\mathrm{new}})|)$ time.
-\end{theorem}
-\begin{proof}
-We first establish the tail identity $g_{t-1}^\top b_{t-1}^+ = \sum_{\tau=t}^{T-1} c_\tau (\one - S_\tau)^\top b_\tau$ for every $t \in \{1,\dots,T\}$ by backward induction. For $t=T$, both sides vanish ($g_{T-1}=\mathbf{0}$). Assuming validity at $t+1$, \eqref{eq:forward} and \eqref{eq:backward} give
-\begin{align*}
-g_{t-1}^\top b_{t-1}^+
-&= \big(M^\top (c_t(\one - S_t) + S_t \had g_t)\big)^\top b_{t-1}^+ \\
-&= c_t(\one - S_t)^\top (M b_{t-1}^+) + g_t^\top (S_t \had b_t) \\
-&= c_t(\one - S_t)^\top b_t + g_t^\top b_t^+
-= \sum_{\tau=t}^{T-1} c_\tau(\one - S_\tau)^\top b_\tau.
-\end{align*}
-Splitting \eqref{eq:cos} at step $t$ yields
-\begin{equation*}
-J(S) = \underbrace{\sum_{\tau=0}^{t-1} c_\tau(\one - S_\tau)^\top b_\tau + c_t\,\one^\top b_t}_{\text{independent of } S_t}
-- \sum_{r=1}^{N} \underbrace{(c_t - g_t(r))}_{q_t(r)} b_t(r)\, S_t(r).
-\end{equation*}
-Modifying $(p_{k,t}, e_{k,t})$ changes $S_t$ only; $b_0,\dots,b_t$ depend only on $S_{0..t-1}$, and $q_t$ depends only on $S_{t+1..T-1}$. Subtracting the incumbent from the modified objective and substituting $S_t(r) = S_{-k,t}(r) e^{-W_k(p,r)e(r)}$ produces
-\begin{equation*}
-\Delta J = \sum_{r=1}^N b_t(r) q_t(r)\big(S_t^{\mathrm{old}}(r) - S_t^{\mathrm{new}}(r)\big)
-= G_{k,t}(p_{\mathrm{new}}, e_{\mathrm{new}}) - G_{k,t}(p_{\mathrm{old}}, e_{\mathrm{old}}).
-\end{equation*}
-Terms outside $V_k(p_{\mathrm{old}}) \cup V_k(p_{\mathrm{new}})$ cancel identically, establishing $O(|V_k(p_{\mathrm{old}})| + |V_k(p_{\mathrm{new}})|)$ complexity.
-\end{proof}
-
-\begin{corollary}[Exact Global Horizon-$T$ Single-Step Effort Allocation]
-\label{cor:effort}
-Fix $(k,t,p)$ and write $\phi_r = \phi_{-k,t}(r) \ge 0$, $w_r = W_k(p,r) > 0$ for $r \in V_k(p)$. Maximizing global horizon-$T$ $\COS$ over $e \in \mathcal{E}_k(p)$ is equivalent to maximizing $\sum_{r \in V_k(p)} \phi_r (1 - e^{-w_r e_r})$:
-\begin{enumerate}
-  \item \emph{Degenerate case:} If $\phi_r = 0$ (equivalently $a_r := \phi_r w_r = 0$) for all $r \in V_k(p)$, then $G_{k,t}(p,e) \equiv 0$ and \emph{every} feasible allocation $e \in \mathcal{E}_k(p)$ is globally optimal (our implementation returns $e = \mathbf{0}$).
-  \item \emph{Discrete case ($\mathcal{D}=\Z$, integer $Q_k$):} When at least one $\phi_r > 0$, iteratively assigning $Q_k$ unit increments to the cell maximizing marginal gain $\Delta_r(m) = \phi_r e^{-w_r m}(1 - e^{-w_r})$ is globally optimal in $O(|V_k|Q_k)$ time (or $O(|V_k| + Q_k\log|V_k|)$ with a max-heap).
-  \item \emph{Continuous case ($\mathcal{D}=\R$, $Q_k > 0$):} Sort positive entries as $a_{(1)} \ge \dots \ge a_{(m_0)} > 0$ ($m_0 \ge 1$). Define $\ln \mu_m := \big(\sum_{i=1}^{m} w_{(i)}^{-1}\ln a_{(i)} - Q_k\big) \big/ \sum_{i=1}^{m} w_{(i)}^{-1}$ and let $m^\star$ be the largest index $m \in \{1,\dots,m_0\}$ with $\ln \mu_m < \ln a_{(m)}$. Then the unique global optimum is $e_{(i)}^\star = w_{(i)}^{-1}(\ln a_{(i)} - \ln \mu_{m^\star})$ for $i \le m^\star$ and $0$ otherwise, obtained in closed form in $O(|V_k|\log|V_k|)$ time.
-\end{enumerate}
-\end{corollary}
-\begin{proof}
-Equivalence to maximizing $G_{k,t}(p,e)$ follows directly from Theorem~\ref{thm:step_sens}. (1) When $\phi_r = 0$ for all $r \in V_k(p)$, every term in $G_{k,t}(p,e)$ vanishes identically, making every $e \in \mathcal{E}_k(p)$ optimal. (2) Each summand $f_r(m) = \phi_r(1 - e^{-w_r m})$ is non-decreasing with strictly diminishing increments $\Delta_r(m+1) = e^{-w_r}\Delta_r(m) < \Delta_r(m)$ whenever $\phi_r > 0$. Selecting the $Q_k$ largest increments globally produces a valid integer prefix per cell; any deviation admits a non-decreasing (and, for distinct increments, strictly improving) unit swap from a smaller increment to an unselected larger increment. (3) Each $f_r$ is concave and continuously differentiable on $\R_{\ge 0}$, and $\sum e_r \le Q_k$, $e_r \ge 0$ satisfies Slater's condition for $Q_k > 0$. With $m_0 \ge 1$, the budget constraint is active at optimality with multiplier $\mu > 0$ (any unused budget can be placed on a cell with $a_r > 0$ to strictly increase $G_{k,t}$). KKT stationarity and complementary slackness require $a_r e^{-w_r e_r^\star} = \mu$ if $e_r^\star > 0$ and $a_r \le \mu$ if $e_r^\star = 0$, giving $e_r^\star(\mu) = \max\{0, w_r^{-1}\ln(a_r/\mu)\}$. The total allocation $h(\mu) = \sum_{a_r > \mu} w_r^{-1}\ln(a_r/\mu)$ is continuous and strictly decreasing on $(0, a_{(1)}]$ with $h(a_{(1)})=0$ and $\lim_{\mu\to 0^+} h(\mu)=+\infty$, yielding a unique root $\mu^\star$ and active prefix $\{1,\dots,m^\star\}$ satisfying $a_{(m^\star)} > \mu^\star \ge a_{(m^\star+1)}$ (with $a_{(m_0+1)}:=0$), which holds if and only if $m^\star$ is the largest index with $\ln \mu_m < \ln a_{(m)}$.
-\end{proof}
-
-\begin{theorem}[Exact Incremental Window Evaluation and Adjoint Retreat]
-\label{thm:inc_window}
-Let a trial modification alter $S_\tau \mapsto S'_\tau$ only within a contiguous window $\tau \in [t_a, t_b] \subseteq [0, T-1]$, leaving $S_{0..t_a-1}$ and $S_{t_b+1..T-1}$ unchanged, and let $L := t_b - t_a + 1 \ge 1$ denote the inclusive window length. Given exact cached prefix $\mathrm{pref}[t_a] := \sum_{\tau=0}^{t_a-1} c_\tau (\one - S_\tau)^\top b_\tau$, boundary belief $b_{t_a}$, and boundary adjoint $q_{t_b}$:
-\begin{enumerate}
-  \item Propagating $b'_{\tau+1} = M(S'_\tau \had b'_\tau)$ for $\tau = t_a,\dots,t_b-1$ (starting from $b'_{t_a}=b_{t_a}$) yields the exact global objective
-  \begin{equation}
-  J(S') = \mathrm{pref}[t_a] + \sum_{\tau=t_a}^{t_b} c_\tau (\one - S'_\tau)^\top b'_\tau + (S'_{t_b} \had b'_{t_b})^\top (c_{t_b}\one - q_{t_b}),
-  \label{eq:inc_cos}
-  \end{equation}
-  which reduces to $J(S') = 1 - (S'_{t_b} \had b'_{t_b})^\top q_{t_b}$ when $\gamma = 1$, in $O(L N d_M)$ time (including the $L=1$ single-step inner product).
-  \item Applying the backward recursion \eqref{eq:backward} from $\tau=t_b$ down to $\tau=t_a+1$ using $S'_\tau$ restores exact $q'_\tau$ throughout $[t_a, t_b]$ in $O(L N d_M)$ time.
-\end{enumerate}
-\end{theorem}
-\begin{proof}
-Since $S'_{0..t_a-1}=S_{0..t_a-1}$, both $\mathrm{pref}[t_a]$ and $b'_{t_a}=b_{t_a}$ remain exact, so forward propagation yields exact $b'_{t_a..t_b}$ in $L-1$ sparse matvecs plus $L$ inner products ($O(L N d_M)$ total, $O(N)$ when $L=1$). Since $S'_{t_b+1..T-1}=S_{t_b+1..T-1}$, $g'_{t_b}=g_{t_b}=c_{t_b}\one - q_{t_b}$ remains exact. Applying the tail identity from the proof of Theorem~\ref{thm:step_sens} at $t=t_b+1$ shows that $\sum_{\tau=t_b+1}^{T-1} c_\tau(\one - S'_\tau)^\top b'_\tau = (g'_{t_b})^\top (S'_{t_b}\had b'_{t_b})$, yielding \eqref{eq:inc_cos} exactly. When $\gamma=1$, telescoping gives $\mathrm{pref}[t_a] + \sum_{\tau=t_a}^{t_b}(\one-S'_\tau)^\top b'_\tau + \one^\top(S'_{t_b}\had b'_{t_b}) = \one^\top b_0 = 1$, leaving $1 - (S'_{t_b}\had b'_{t_b})^\top q_{t_b}$. Part~(2) follows directly from \eqref{eq:backward} across $L-1$ backward sparse matvecs.
-\end{proof}
-
-\begin{proposition}[Local Monotonicity Invariant of \texttt{FBA-BSRR}]
-\label{prop:mono}
-Starting from exact synchronized $(b_\tau, q_\tau)$ on $\tau \in [t_a, t_b]$, let forward--backward alternating block-step repair (\texttt{FBA-BSRR}) sequentially update single-agent decisions $(p_{k,t}, e_{k,t})$ using Theorem~\ref{thm:step_sens} and Corollary~\ref{cor:effort} along a forward pass ($t = t_a \to t_b$, advancing $b_{t+1} = M(S_t\had b_t)$ after step $t$) followed by a backward pass ($t = t_b \to t_a$, retreating $q_{t-1}$ via \eqref{eq:backward} after step $t$). Then every accepted local update never decreases exact global $J(S)$.
-\end{proposition}
-\begin{proof}
-We proceed by induction over micro-steps. Immediately before updating $(k,t)$ in the forward pass, all updates at $\tau < t$ have been propagated into $b_t$, while no step $\tau > t$ has been modified yet, so $q_t$ remains exact. By Theorem~\ref{thm:step_sens} and Corollary~\ref{cor:effort}, maximizing $G_{k,t}(p,e)$ over feasible $p \in C_{k,t}$ (which always contains the incumbent $p_{\mathrm{old}}$) and $e \in \mathcal{E}_k(p)$ guarantees $\Delta J \ge 0$ globally. Symmetrically, before updating $(k,t)$ in the backward pass, no step $\tau < t$ has changed (so $b_t$ is exact) and all changes at $\tau > t$ have been retreated into $q_t$ via $M^\top$, so every local update again satisfies $\Delta J \ge 0$.
-\end{proof}
-
-\begin{remark}[Stale-Adjoint Counterexample]
-If a window perturbation modifies $S$ on $[t_a+1, t_b]$ and enters \texttt{FBA-BSRR} \emph{without} first executing Theorem~\ref{thm:inc_window}(2) to retreat $q$ from $t_b$, the premise of Proposition~\ref{prop:mono} fails. In our regression verification on the first instance of an earlier turn-constrained suite, skipping backward refresh produced stale $q$ across $144/144$ windows and $7/101$ locally objective-decreasing updates in the first six windows, compared with $0/79$ drops after inserting backward refresh before repair.
-\end{remark}
-
-\subsection{Tight Big-\texorpdfstring{$M$}{M} Exact MILP Formulation for Small-Scale Certification}
-To certify global optimality on small-scale discrete-effort instances ($e \in \Z_{\ge 0}$) \emph{without additional heading-turn constraints}, we formulate a mixed-integer linear program solved via HiGHS \citep{Huangfu2018HiGHS} through SciPy \citep{Virtanen2020SciPy}. Note explicitly that this formulation encodes only cell-adjacency transitions; accordingly, Proposition~\ref{prop:milp} and our MILP certificates apply strictly to the two discrete-effort, no-turn-limit $5\times 5$ suites (MILP-$5{\times}5$-S and MILP-$5{\times}5$-M) and do not provide global optimality guarantees on larger or turn-constrained grids.
-
-Let $R_k(t)$ denote the forward--backward reachable cell set of agent $k$ at step $t$, $\bar{B}_{t,r} := (M^t b_0)_r$ denote tight belief upper bounds, and $V_k^{\mathrm{reach}}(t) := \{r \in \bigcup_{s \in R_k(t)} V_k(s) : \bar{B}_{t,r} > 10^{-14}\}$ denote reachable visible cells with preimages $P_{t,k,r} := \{s \in R_k(t) : r \in V_k(s)\}$. Order the micro-steps within each step $t$ lexicographically as $m = 1,\dots,M_t$, where $M_t := \sum_{k=0}^{K-1} Q_k$ indexes pairs $(k_m, q_m)$. Introduce binary position variables $x_{t,k,s} \in \{0,1\}$ ($x_{0,k,s_k^0}=1$), unit-effort slot binaries $y_{t,k,q,r} \in \{0,1\}$ ($q \in \{0,\dots,Q_k-1\}$), continuous beliefs $b_{t,r}, b^+_{t,r} \in [0,\bar{B}_{t,r}]$, sequential depletion variables $\beta^{(t,m)}_r \in [0,\bar{B}_{t,r}]$ (writing $\beta^{\mathrm{prev}}_r := \beta^{(t,m-1)}_r$ and $\beta^{\mathrm{new}}_r := \beta^{(t,m)}_r$), and McCormick variables $v^{(t,m)}_r \in [0,\bar{B}_{t,r}]$:
-\begin{align}
-\min\quad & \Phi(\mathbf{b}^+) := \sum_{t=0}^{T-2} (c_t - c_{t+1}) \sum_{r} b^+_{t,r} + c_{T-1} \sum_{r} b^+_{T-1,r} \label{eq:milp_obj}\\
-\text{s.t.}\quad
-& \sum_{s \in R_k(t)} x_{t,k,s} = 1, \quad x_{t+1,k,s'} \le \sum_{u \in R_k(t): s' \in A_k(u)} x_{t,k,u}, \label{eq:milp_flow}\\
-& \sum_{r \in V_k^{\mathrm{reach}}(t)} y_{t,k,q,r} \le 1, \quad y_{t,k,q,r} \le \sum_{s \in P_{t,k,r}} x_{t,k,s}, \label{eq:milp_vis}\\
-& \sum_r y_{t,k,q+1,r} \le \sum_r y_{t,k,q,r}, \quad \sum_r (r+1)y_{t,k,q,r} + \sum_r (N-r)y_{t,k,q+1,r} \le N+1, \label{eq:milp_sym}\\
-& b_{0,r} = \bar{B}_{0,r}, \quad b_{t,r} = \sum_{r'} M_{r,r'} b^+_{t-1,r'} \;\; (t \ge 1), \label{eq:milp_markov}\\
-& \beta^{(t,0)}_r = b_{t,r}, \quad b^+_{t,r} = \beta^{(t,M_t)}_r, \quad \beta^{(t,m)}_r = \beta^{(t,m-1)}_r \;\; \forall r \notin V_{k_m}^{\mathrm{reach}}(t), \label{eq:milp_link}\\
-& v_r \le \bar{B}_{t,r} y_{t,k,q,r}, \quad v_r \le \beta^{\mathrm{prev}}_r, \qquad\qquad\qquad\;\; \forall r \in V_k^{\mathrm{reach}}(t), \label{eq:milp_mcc}\\
-& \beta^{\mathrm{new}}_r \ge \beta^{\mathrm{prev}}_r - d_{\max} v_r, \label{eq:milp_c1}\\
-& \beta^{\mathrm{new}}_r \ge \beta^{\mathrm{prev}}_r - \sum_{s \in P_{t,k,r}} (1 - d_s)\bar{B}_{t,r} x_{t,k,s}, \label{eq:milp_c2}\\
-& \beta^{\mathrm{new}}_r \ge d_{\min} \beta^{\mathrm{prev}}_r, \label{eq:milp_c3}\\
-& \beta^{\mathrm{new}}_r \ge d_s \beta^{\mathrm{prev}}_r - (d_s - d_{\min})\bar{B}_{t,r}(1 - x_{t,k,s}), \quad \forall s \in P_{t,k,r}, \label{eq:milp_c4}
-\end{align}
-where for $r \in V_{k_m}^{\mathrm{reach}}(t)$ (dropping superscript $(t,m)$ inside \eqref{eq:milp_mcc}--\eqref{eq:milp_c4} for readability), $d_s := e^{-W_k(s,r)} \in (0,1]$, $d_{\min} := \min_{s \in P_{t,k,r}} d_s$, and $d_{\max} := \max_{s \in P_{t,k,r}} (1 - d_s)$. Note that in the implementation, \eqref{eq:milp_link} is enforced by passing the same variable handle (or prior constant at $t=0$) directly without creating redundant equality rows, and cells with $\bar{B}_{t,r} \le 10^{-14}$ are omitted.
-
-\begin{proposition}[Optimal Objective-Value Equivalence on Discrete, No-Turn-Limit Instances]
-\label{prop:milp}
-Consider a discrete-effort instance without heading-turn limits. For every feasible integer assignment $(\mathbf{x},\mathbf{y})$ inducing plan $(\mathbf{p},\mathbf{e})$ with exact nonlinear belief trajectory $(\mathbf{b}^\star, \mathbf{b}^{\star,+})$ and exact objective $J(\mathbf{x},\mathbf{y})$, minimizing \eqref{eq:milp_obj} over continuous variables $(\mathbf{b},\boldsymbol{\beta},\mathbf{v})$ subject to \eqref{eq:milp_markov}--\eqref{eq:milp_c4} attains exact value $c_0 - J(\mathbf{x},\mathbf{y})$. Consequently, global optimality of MILP \eqref{eq:milp_obj}--\eqref{eq:milp_c4} is equivalent to maximizing \eqref{eq:cos} over discrete-effort, no-turn-limit plans.
-\end{proposition}
-\begin{proof}
-Summation by parts applied to \eqref{eq:cos} using $\one^\top b_t^\star = \one^\top b_{t-1}^{\star,+}$ ($t \ge 1$) and $\one^\top b_0^\star = 1$ gives
-\begin{equation*}
-J(\mathbf{x},\mathbf{y}) = \sum_{t=0}^{T-1} c_t(\one^\top b_t^\star - \one^\top b_t^{\star,+})
-= c_0 - \sum_{t=0}^{T-2}(c_t - c_{t+1})\one^\top b_t^{\star,+} - c_{T-1}\one^\top b_{T-1}^{\star,+}
-= c_0 - \Phi(\mathbf{b}^{\star,+}).
-\end{equation*}
-Because $\gamma \in (0,1]$, every weight in $\Phi$ is non-negative ($c_t - c_{t+1} = c_t(1-\gamma)\ge 0$ and $c_{T-1} > 0$). Symmetry-breaking constraints \eqref{eq:milp_sym} impose a canonical non-decreasing ordering over slot indices $q$ without excluding any aggregate integer effort $e_{k,t}(r) = \sum_{q=0}^{Q_k-1} y_{t,k,q,r}$ permitted by \eqref{eq:milp_vis}.
-
-Fix any feasible integer $(\mathbf{x},\mathbf{y})$, letting $s^\star$ denote the unique cell with $x_{t,k_m,s^\star}=1$ and $\beta^{\star,\mathrm{prev}}_r, \beta^{\star,\mathrm{new}}_r$ denote exact sequential beliefs (with $\beta^{\star,\mathrm{new}}_r = d_{s^\star}\beta^{\star,\mathrm{prev}}_r$ if $y_{t,k_m,q_m,r}=1$ and $\beta^{\star,\mathrm{prev}}_r$ otherwise, and identity for $r \notin V_{k_m}^{\mathrm{reach}}(t)$). True beliefs satisfy $0 \le \beta^{\star,(t,m)}_r \le \bar{B}_{t,r}$ since $S_\tau \le 1$ and $M \ge 0$.
-
-\emph{Upper bound ($\min \Phi \le c_0 - J(\mathbf{x},\mathbf{y})$):} Setting $(\mathbf{b},\boldsymbol{\beta}) = (\mathbf{b}^\star, \boldsymbol{\beta}^\star)$ and $v_r = \beta^{\star,\mathrm{prev}}_r y_{t,k_m,q_m,r}$ satisfies the linking identities \eqref{eq:milp_markov}--\eqref{eq:milp_link} and McCormick bounds \eqref{eq:milp_mcc} exactly. For active $r \in V_{k_m}^{\mathrm{reach}}(t)$ at $s=s^\star$: if $y_{t,k_m,q_m,r}=0$, then $v_r=0$ and $\beta^{\star,\mathrm{new}}_r = \beta^{\star,\mathrm{prev}}_r$ satisfies \eqref{eq:milp_c1}--\eqref{eq:milp_c4} (since $d_s \le 1$ and $d_s - d_{\min}\ge 0$); if $y_{t,k_m,q_m,r}=1$, then $v_r = \beta^{\star,\mathrm{prev}}_r$ and $\beta^{\star,\mathrm{new}}_r = d_{s^\star}\beta^{\star,\mathrm{prev}}_r$ satisfies \eqref{eq:milp_c1} ($d_{\max} \ge 1-d_{s^\star}$), \eqref{eq:milp_c2} ($\bar{B}_{t,r} \ge \beta^{\star,\mathrm{prev}}_r$), \eqref{eq:milp_c3} ($d_{s^\star}\ge d_{\min}$), and \eqref{eq:milp_c4} (at $s=s^\star$ with equality, and for $s\ne s^\star$ because $d_s\beta^{\star,\mathrm{prev}}_r - (d_s-d_{\min})\bar{B}_{t,r} \le d_{\min}\beta^{\star,\mathrm{prev}}_r \le d_{s^\star}\beta^{\star,\mathrm{prev}}_r$). Hence $(\mathbf{b}^\star,\boldsymbol{\beta}^\star,\mathbf{v}^\star)$ is feasible with $\Phi(\mathbf{b}^{\star,+}) = c_0 - J(\mathbf{x},\mathbf{y})$.
-
-\emph{Lower bound ($\Phi(\mathbf{b}^+) \ge c_0 - J(\mathbf{x},\mathbf{y})$ for every feasible continuous tuple):} We prove by forward induction over $(t,m)$ that every feasible $(\mathbf{b},\boldsymbol{\beta},\mathbf{v})$ satisfies $\beta^{(t,m)}_r \ge \beta^{\star,(t,m)}_r$ and $b_{t,r} \ge b^\star_{t,r}$ componentwise. At $t=0$, \eqref{eq:milp_markov}--\eqref{eq:milp_link} give $\beta^{(0,0)}_r = b_{0,r} = \bar{B}_{0,r} = b^\star_{0,r}$. Suppose $\beta^{\mathrm{prev}}_r \ge \beta^{\star,\mathrm{prev}}_r$. For $r \notin V_{k_m}^{\mathrm{reach}}(t)$, \eqref{eq:milp_link} preserves $\beta^{\mathrm{new}}_r = \beta^{\mathrm{prev}}_r \ge \beta^{\star,\mathrm{prev}}_r = \beta^{\star,\mathrm{new}}_r$. For $r \in V_{k_m}^{\mathrm{reach}}(t)$: if $y_{t,k_m,q_m,r}=0$, then \eqref{eq:milp_mcc} and $v_r \ge 0$ force $v_r = 0$, so \eqref{eq:milp_c1} yields $\beta^{\mathrm{new}}_r \ge \beta^{\mathrm{prev}}_r \ge \beta^{\star,\mathrm{prev}}_r = \beta^{\star,\mathrm{new}}_r$; if $y_{t,k_m,q_m,r}=1$, then \eqref{eq:milp_c4} at $s=s^\star$ ($x_{t,k_m,s^\star}=1$) yields $\beta^{\mathrm{new}}_r \ge d_{s^\star}\beta^{\mathrm{prev}}_r \ge d_{s^\star}\beta^{\star,\mathrm{prev}}_r = \beta^{\star,\mathrm{new}}_r$ regardless of slack in $v_r$. By \eqref{eq:milp_link}, $b^+_{t,r} = \beta^{(t,M_t)}_r \ge \beta^{\star,(t,M_t)}_r = b^{\star,+}_{t,r}$, and \eqref{eq:milp_markov} with $M \ge 0$ preserves $b_{t+1,r} \ge b^\star_{t+1,r}$. Non-negativity of all coefficients in $\Phi$ yields $\Phi(\mathbf{b}^+) \ge \Phi(\mathbf{b}^{\star,+}) = c_0 - J(\mathbf{x},\mathbf{y})$.
-
-Combining both bounds establishes $\min_{(\mathbf{b},\boldsymbol{\beta},\mathbf{v})} \Phi(\mathbf{b}^+) = c_0 - J(\mathbf{x},\mathbf{y})$ for every integer feasible $(\mathbf{x},\mathbf{y})$, completing the proof.
-\end{proof}
-
-\begin{remark}
-Because individual suboptimal continuous tuples may carry slack ($\beta > \beta^\star$) under one-sided constraints---and at optimality when $\gamma=1$, intermediate $b^+_t$ ($t<T-1$) carry zero objective weight---our certifier never reads $\Phi$ as a surrogate score on extracted paths; it always re-evaluates the extracted integer plan $(\mathbf{p},\mathbf{e})$ via exact forward propagation \eqref{eq:cos}.
-\end{remark}
+where $S(\mathbf{p},\mathbf{e}) = (S_0,\dots,S_{T-1})$ is induced by~\eqref{eq:survival}. Through \eqref{eq:forward}, a local sensing adjustment at step $\tau$ can alter subsequent undetected target distributions $b_t$ ($t > \tau$) and downstream detection returns, making it necessary to quantify the global objective impact of local modifications efficiently.

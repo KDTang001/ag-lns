@@ -1,29 +1,24 @@
 \begin{table}[pos=htbp]
 \centering
-\caption{Comparison of problem scope and algorithmic properties against foundational search theory, directly related moving-target search studies, and recent LNS/neural-ACO planners.}
+\caption{Comparison of representative search planning studies across problem scope, modeling assumptions, and evaluation mechanisms.}
 \label{tab:novelty}
-\footnotesize
-\setlength{\tabcolsep}{3pt}
-\resizebox{\linewidth}{!}{%
-\begin{tabular}{l ccccccc c}
+\setlength{\tabcolsep}{0pt}
+\begin{tabular*}{\tblwidth}{@{\extracolsep{\fill}}lllllll@{}}
 \toprule
-Work & Moving & Path+Effort & Exact $q_t$ & Inc.\ Win. & Het.\ $K{\ge}2$ & DEM & Exact & Controlled \\
- & Target & Joint Opt. & (Sparse) & Eval & + Turn Lim. & LoS & Cert. & ALNS/RL \\
+Study & Target & Agents & Effort & Terrain \& Motion & Method & Evaluation \\
 \midrule
-\citet{Brown1980OptimalSearch} & Yes & Effort & Yes$^\ast$ & No & No & No & No & N/A \\
-\citet{Washburn1983FAB} (FAB) & Yes & Pointwise & Yes$^\ast$ & No & No/Lim. & No & No & N/A \\
-\citet{Eagle1984Constrained,EagleYee1990BB} & Yes & Single look & No & No & No & No & B\&B & N/A \\
-\citet{Delavernhe2021MultiSensor} & Yes & Travel$^\parallel$ & No & No & Multi (no turn) & No & PLB$^\parallel$ & No \\
-\citet{Morin2023OSPV} (OSPV) & Yes & Disc.\ scan$^\S$ & No & No & Not inc.$^\S$ & Vis.\ reg. & MILP & 96 ACO \\
-\citet{Wen2026CMV} (CMV) & Modelled$^\dagger$ & No (myopic) & No & No & Yes (no turn) & No & No & N/A \\
-\citet{Gao2026NGASP} (NGASP) & Yes & No & No & No & No ($O(N^2)$) & No & No & Static GNN \\
-\citet{Tran2026DyNACO} (DyNACO) & No (static) & No & No & SRR$^\ddagger$ & CVRP only & No & No & Dyn.\ GNN \\
-\citet{Chen2026MAAGLNS} (MAAGLNS) & No (static) & Coverage & No & No & Truck+UAV & No & Gurobi & ALNS \\
+\citet{Brown1980OptimalSearch} & Moving & N/A & Continuous & Unconstrained & Iterative FB & Full-horizon sweep \\
+\citet{Washburn1983FAB} & Moving & Single & Cont.\ or none & Reachable grid & FAB & Full-horizon sweep \\
+\citet{EagleYee1990BB} & Moving & Single & No & Reachable grid & B\&B & Convex-relax.\ bound \\
+\citet{Delavernhe2021MultiSensor} & Both & Multi & Continuous & Travel-cost grid & Linear greedy & Linear approx. \\
+\citet{Morin2023OSPV} & Moving & Single & Discrete & 2D visibility & ACO / MILP & Full-path forward \\
+\citet{Wen2026CMV} & Moving & Multi & N/A & 2D obstacles & Rolling assign. & Single-step field \\
+\citet{Gao2026NGASP} & Moving & Single & Discrete & 2D obstacles & Static GNN-ACO & Full-path forward \\
+\citet{Chen2026MAAGLNS} & Static & Multi & N/A & 2D planar & Multi-stage LNS & Static path eval. \\
 \midrule
-\textbf{DyNA-LNS (Ours)} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} & \textbf{$5{\times}5$ (15/15)} & \textbf{2$\times$2 + PPO} \\
+\textbf{DyNA-LNS (Ours)} & \textbf{Moving} & \textbf{Multi} & \textbf{Disc.\ \& cont.} & \textbf{2.5D DEM, turn} & \textbf{Adjoint LNS} & \textbf{Exact window eval.} \\
 \bottomrule
-\end{tabular}
-}
+\end{tabular*}
 \vspace{3pt}
-\begin{minipage}{0.98\linewidth}\footnotesize $^\ast$Unconstrained or pointwise-search formulations (not full-FoV, turn-constrained multi-agent paths over 2.5D DEMs). $^\parallel$Multi-sensor moving-target search with traveling costs, greedy linear approximation, and a piecewise-linear parametric lower bound (PLB). $^\S$Finite discrete scan effort with inter-region visibility (OSPV) benchmarked across 96 ACO variants against greedy heuristics and MILP; heterogeneous multi-UAV turn limits, ray-cast DEMs, and incremental window evaluation are outside scope. $^\dagger$Drift derived mathematically, but experiments evaluated zero-drift isotropic diffusion. $^\ddagger$Scope-restricted refinement (SRR) locality breaks under Markov belief drift.\end{minipage}
+\parbox{\tblwidth}{\raggedright Abbreviations: ACO, ant colony opt.; B\&B, branch-and-bound; DEM, digital elevation model; FB, forward--backward.}
 \end{table}
