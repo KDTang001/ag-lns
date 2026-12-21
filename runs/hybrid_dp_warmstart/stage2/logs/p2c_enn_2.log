@@ -1,0 +1,5 @@
+[ModE-NN] Smooth64_5s done in 728.1s -> /home/cy/dyna_search_hybrid_dp/runs/hybrid_dp_warmstart/stage2/modE_nn_Smooth64_5s.json
+[ModE-NN] Real-A_4s done in 722.0s -> /home/cy/dyna_search_hybrid_dp/runs/hybrid_dp_warmstart/stage2/modE_nn_Real-A_4s.json
+[ModE-NN] Real-B_4s done in 722.8s -> /home/cy/dyna_search_hybrid_dp/runs/hybrid_dp_warmstart/stage2/modE_nn_Real-B_4s.json
+[ModE-NN] Real-C_2s done in 362.5s -> /home/cy/dyna_search_hybrid_dp/runs/hybrid_dp_warmstart/stage2/modE_nn_Real-C_2s.json
+[ModE-NN] Real-C_4s done in 722.1s -> /home/cy/dyna_search_hybrid_dp/runs/hybrid_dp_warmstart/stage2/modE_nn_Real-C_4s.json

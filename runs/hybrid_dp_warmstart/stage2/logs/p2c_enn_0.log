@@ -1,0 +1,4 @@
+[ModE-NN] ZeroShot_100x100_8s done in 968.1s -> /home/cy/dyna_search_hybrid_dp/runs/hybrid_dp_warmstart/stage2/modE_nn_ZeroShot_100x100_8s.json
+[ModE-NN] Vortex25_2s done in 482.0s -> /home/cy/dyna_search_hybrid_dp/runs/hybrid_dp_warmstart/stage2/modE_nn_Vortex25_2s.json
+[ModE-NN] DEM25_2s done in 482.1s -> /home/cy/dyna_search_hybrid_dp/runs/hybrid_dp_warmstart/stage2/modE_nn_DEM25_2s.json
+[ModE-NN] Real-A_2s done in 362.0s -> /home/cy/dyna_search_hybrid_dp/runs/hybrid_dp_warmstart/stage2/modE_nn_Real-A_2s.json

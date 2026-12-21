@@ -1,0 +1,4 @@
+[ModA] Vortex25_Dev done in 869.0s -> /home/cy/dyna_search_hybrid_dp/runs/hybrid_dp_warmstart/stage2/modA_Vortex25_Dev.json
+[ModD] Table1A_MILP_5x5_K1_T5_Q2 done
+[ModD] Table1B_MILP_5x5_K2_T4_Q1 done
+[ModD] saved /home/cy/dyna_search_hybrid_dp/runs/hybrid_dp_warmstart/stage2/modD_milp.json

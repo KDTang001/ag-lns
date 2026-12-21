@@ -1,0 +1,4 @@
+[ModE-NN] Fresh_100x100_8s done in 1453.2s -> /home/cy/dyna_search_hybrid_dp/runs/hybrid_dp_warmstart/stage2/modE_nn_Fresh_100x100_8s.json
+[ModE-NN] Vortex25_Fresh_2s done in 482.2s -> /home/cy/dyna_search_hybrid_dp/runs/hybrid_dp_warmstart/stage2/modE_nn_Vortex25_Fresh_2s.json
+[ModE-NN] DEM25_Fresh_2s done in 482.1s -> /home/cy/dyna_search_hybrid_dp/runs/hybrid_dp_warmstart/stage2/modE_nn_DEM25_Fresh_2s.json
+[ModE-NN] Real-B_2s done in 362.6s -> /home/cy/dyna_search_hybrid_dp/runs/hybrid_dp_warmstart/stage2/modE_nn_Real-B_2s.json
